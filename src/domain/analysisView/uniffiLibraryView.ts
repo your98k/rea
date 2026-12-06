@@ -12,6 +12,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
 import { boundedList } from "../boundedList.js";
 
 /** Namespaces listed in the summary; the rest stay in the complete parent. */
@@ -57,18 +58,7 @@ export const projectUniffiLibraryView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  let textTruncated = false;
-  const bound = (value: string): string => {
-    if (value.length <= SUMMARY_TEXT_UNITS) return value;
-    textTruncated = true;
-    const last = value.charCodeAt(SUMMARY_TEXT_UNITS - 1);
-    return value.slice(
-      0,
-      last >= 0xd800 && last <= 0xdbff
-        ? SUMMARY_TEXT_UNITS - 1
-        : SUMMARY_TEXT_UNITS,
-    );
-  };
+  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   const listed = boundedList(report.namespaces, SUMMARY_NAMESPACES);
   const summary = {
     artifact: report.artifact,
@@ -76,7 +66,7 @@ export const projectUniffiLibraryView = (
     architecture: report.architecture,
     coverage: report.coverage,
     namespaces: listed.items.map((namespace) => ({
-      name: bound(namespace.name),
+      name: text.clip(namespace.name),
       contract_version: namespace.contract_version,
       object_count: namespace.objects.length,
       method_count: namespace.objects.reduce(
@@ -92,7 +82,7 @@ export const projectUniffiLibraryView = (
       metadata_count: namespace.metadata.length,
     })),
     namespace_count: report.namespaces.length,
-    text_truncated: textTruncated,
+    text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
   const { artifact, ...fields } = artifactSummaryViewFields(
@@ -106,7 +96,7 @@ export const projectUniffiLibraryView = (
           `The summary omits ${String(listed.omitted)} of ${String(report.namespaces.length)} namespaces; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : []),
-    ...(textTruncated
+    ...(text.truncated
       ? [
           `A namespace name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
         ]
