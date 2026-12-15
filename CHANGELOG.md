@@ -60,6 +60,8 @@
 
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
 
+- **Evidence publication:** Preserve hard-link publication refusals and their system codes, with destination-specific recovery and overwrite guidance only for operations that support it. ([#19508](https://github.com/morluto/rea/pull/19508)) Keep refusal recovery and retry policy with the publishing writer through cleanup and redaction.
+
 - Keep the web-bundle coordinator free of the JavaScript parser while preserving SDK endpoint analysis in its worker.
 
 - Reuse verified output directories without repeated filesystem setup while preserving identity and collision checks. [#19367](https://github.com/morluto/rea/pull/19367). Thanks @Plyxen and @kanchanbishtt.
@@ -148,7 +150,11 @@
 
 - Reject duplicate or descending GNU property types before deriving ELF hardening facts. [#10208](https://github.com/morluto/rea/pull/10208). Thanks @wunianze666-netizen.
 
+- Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
+
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
+
+- Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
 
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
@@ -204,6 +210,8 @@
 
 - Explain how to recover when a headless IDA supervisor rejects decompile pagination while retaining its original diagnostic. [#8094](https://github.com/morluto/rea/pull/8094). Thanks @orangehaired.
 
+- Use one operating-system check for doctor and Hopper guidance, and stop recommending Windows x64 analysis tools on incompatible hosts.
+
 - Limit unauthenticated Hopper bridge requests and release rejected connections so the owner can connect. [#19333](https://github.com/morluto/rea/pull/19333). Thanks @RafuCyberSec.
 
 - Point invalid config edits back to the `rea config` command and identify settings requested for both saving and removal. [#19452](https://github.com/morluto/rea/pull/19452). Thanks @Plastic-time.
@@ -252,6 +260,8 @@
 
 - Keep oversized decoded Android strings available through retained pages, including the final selected string, with accurate byte-limit and continuation facts. [#18609](https://github.com/morluto/rea/pull/18609). Thanks @ShuaixinHuang01.
 
+- Check complete Android reference Evidence through the CLI and MCP when the default result budget would return a summary.
+
 - Resolve TypeScript ambient namespace and global declarations, and preserve writes through qualified import aliases in JavaScript application analysis. [#19012](https://github.com/morluto/rea/pull/19012). Thanks @rekcilyssup.
 
 - Bound model-artifact pages by their serialized size while preserving every selected row, including isolated oversized rows and subsequent pages. [#18523](https://github.com/morluto/rea/pull/18523). Thanks @xu91102.
@@ -282,6 +292,8 @@
 
 - Update ws to patched 8.23.2 and refresh Knip and development minimatch dependencies. [#16907](https://github.com/morluto/rea/pull/16907).
 
+- Update Release Please's CSS selector parser to a version that fixes [GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4).
+
 - Preserve explicitly filtered CLI results and complete error details on terminal destinations. [#18586](https://github.com/morluto/rea/pull/18586). Thanks @ShuaixinHuang.
 
 - Report the enforced control and effective value when MCP stdio input or result delivery exceeds a budget. [#19293](https://github.com/morluto/rea/pull/19293). Thanks @RanaZaid26194.
@@ -303,6 +315,8 @@
 - Retain managed data when a cache-location lookup fails without an error code. [#17897](https://github.com/morluto/rea/pull/17897).
 
 - Launch caller-selected ordinary UNC executable paths through the Windows process owner while preserving explicit path and Job Object handling. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
+
+- Add a manual Linux arm64 run of the Ghidra bridge checks with a native decompiler and real CLI and MCP analysis.
 
 - Accept registered Ghidra analyzer names containing parentheses in `REA_GHIDRA_DISABLED_ANALYZERS`. [#16074](https://github.com/morluto/rea/pull/16074). Thanks @dennev.
 
