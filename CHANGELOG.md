@@ -333,6 +333,8 @@
 
 - Run the documentation CI job on Linux ARM64 to reduce runner queue time.
 
+- Run the final CI gate on GitHub's ubuntu-slim runner to reduce scheduling delays.
+
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
 
 - Run historical web network capture verification on GitHub-hosted Linux ARM64 to reduce runner waits.
@@ -716,6 +718,8 @@
 
 - Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
 
+- Skip packaged schema engine setup and validation on fast pull requests that change only test files excluded from the runtime build.
+
 - Report the last observed analysis phase when a JavaScript source reaches its timeout. [#7510](https://github.com/morluto/rea/issues/7510).
 
 - Stop reporting Node.js timer schedules when a regular expression is passed as the callback. [#19812](https://github.com/morluto/rea/pull/19812). Thanks @SwintexD.
@@ -1084,6 +1088,8 @@
 - Preserve Windows portable raw stdin and MCP bytes without retaining reads in the calling PowerShell session, and keep verifier child processes under their command owner. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
 - Update the pinned Node and Go setup actions used by CI while retaining verification and cache settings. [#16908](https://github.com/morluto/rea/pull/16908).
+
+- Run the automatic release proposal job on Linux ARM64 to reduce runner wait time.
 
 - Skip automatic release proposals on pushes to forks. [#19313](https://github.com/morluto/rea/pull/19313). Thanks @Maxx444.
 
