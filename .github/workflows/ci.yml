@@ -31,9 +31,14 @@ permissions:
 concurrency:
   # Complete qualification finishes even while main receives more pushes.
   # Main feedback also finishes, coalescing newer pushes to one pending run.
-  # Scheduled/manual main runs coalesce to one active and the latest pending;
-  # release and label-triggered qualification use exact-revision groups.
-  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.source_sha != '' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && 'qualification' || 'feedback' }}-${{ inputs.source_sha || github.event.pull_request.number || github.ref }}
+  # Scheduled/manual main runs coalesce to one active and the latest pending.
+  # The forced daily schedule has its own slot so a routine sweep cannot replace it.
+  # Release and label-triggered qualification use exact-revision groups.
+  group: >-
+    ci-${{
+      github.event_name == 'schedule' && github.event.schedule == '23 3 * * *' && 'qualification-daily' ||
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.source_sha != '' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && 'qualification' || 'feedback'
+    }}-${{ inputs.source_sha || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && inputs.source_sha == '' && !contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
 env:
@@ -806,6 +811,9 @@ jobs:
         if: >-
           !cancelled() && steps.inputs.outcome == 'success' &&
           needs.changes.outputs.tier == 'full'
+        env:
+          # Parsing all shard coverage reports in one process benefits from a larger heap.
+          NODE_OPTIONS: "--max-old-space-size=6144"
         run: >-
           npm run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -1210,6 +1218,7 @@ jobs:
         if: matrix.suite == 'capabilities'
         env:
           GOMAXPROCS: "2"
+          REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4"
           GOMEMLIMIT: "3GiB"
         run: node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck
       - name: Save Windows typecheck cache
