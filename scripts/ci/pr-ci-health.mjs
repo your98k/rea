@@ -261,6 +261,11 @@ async function resolveRunHeadProofs({
             match.baseRefName === pull.base.ref
           ) {
             proven.add(pull.number);
+            if (pull.mergeable === undefined) {
+              if (match.mergeable === "MERGEABLE") pull.mergeable = true;
+              else if (match.mergeable === "CONFLICTING")
+                pull.mergeable = false;
+            }
           }
         }
       }
@@ -331,7 +336,9 @@ function classifyPullRequests(snapshot) {
 }
 
 async function resolveMergeability({ candidates, requestGet, identity }) {
-  const unresolved = candidates.filter((pull) => pull.mergeable === undefined);
+  const unresolved = candidates.filter(
+    (pull) => pull.identityValid && pull.mergeable === undefined,
+  );
   const selected = unresolved.slice(0, MAX_PULL_REQUEST_DETAILS);
   const lookups = [];
   for (
@@ -509,7 +516,15 @@ function matchExplicitPullAssociation(run, pull) {
   const associations = Array.isArray(run.pull_requests)
     ? run.pull_requests
     : [];
-  if (associations.length === 0) return "absent";
+  if (associations.length === 0) {
+    if (!sameHeadRepositoryAndRef(run, pull)) return "other";
+    if (
+      parseGitHubTimestamp(run.created_at) <
+      parseGitHubTimestamp(pull.createdAt)
+    )
+      return "other";
+    return "absent";
+  }
   const matchingNumber = associations.filter(
     (item) => item?.number === pull.number,
   );
@@ -689,7 +704,12 @@ function result(category, reason, runs) {
   };
 }
 
-async function listPages(limit, readRows, parseRows) {
+async function listPages(
+  limit,
+  readRows,
+  parseRows,
+  reachedTotal = () => false,
+) {
   const items = [];
   let pages = 0;
   for (let page = 1; page <= limit; page += 1) {
@@ -697,7 +717,7 @@ async function listPages(limit, readRows, parseRows) {
       const rows = await readRows(page);
       pages += 1;
       items.push(...parseRows(rows));
-      if (rows.length < PAGE_SIZE)
+      if (rows.length < PAGE_SIZE || reachedTotal(items.length))
         return { items, pages, complete: true, error: null };
     } catch (cause) {
       return { items, pages, complete: false, error: safeErrorCode(cause) };
@@ -786,6 +806,7 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");
       return rows;
     },
+    (size) => countError === undefined && size === expected,
   );
   if (countError !== undefined)
     return {
