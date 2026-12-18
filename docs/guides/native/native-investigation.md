@@ -158,7 +158,10 @@ execution. A 1 MiB projection allowance, also used by other bounded analysis vie
 shorten a requested page; `byte_limited: true` and `coverage.next_offset` identify the
 continuation. A single row or summary that cannot fit returns a resource error;
 retrieve or export the complete parent Evidence. This allowance has no runtime
-override. Omit detail to receive the complete observation inline.
+override. With `detail` omitted, `procedure_references` returns complete Evidence
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise.
 
 For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
@@ -323,13 +326,42 @@ identities and sizes. `inspect_analysis_view` then reads rows or one body from
 the retained record, an Evidence file or a portable bundle without repeating
 decompilation: see [selected batch results](../../reference/mcp-contracts.md#selected-batch-decompile-results).
 
+`batch_decompile` is an agent-budget operation. With `detail` omitted, it
+returns the complete batch inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Otherwise a retaining MCP session
+that offers `inspect_analysis_view` returns the summary when it fits the budget
+and can be retained. The summary keeps the counts, identities and sizes described
+above. Its `normalized_result.parent_evidence_id` identifies the complete batch
+for the item and pseudocode pages. If the summary is withheld, follow
+`details.reported_limits.agent_budget.next` to read the complete retained batch.
+
+When retention or paging is unavailable, MCP delivers the complete batch within
+its transport limit. Select `detail: "complete"` to request the complete batch
+inline regardless of the agent result budget. The MCP transport limit still
+applies.
+
+For a batch expected to exceed the default agent result budget, select
+`detail: "summary"` on the first request:
+
+```json
+{
+  "name": "batch_decompile",
+  "arguments": { "addresses": ["0x1000"], "detail": "summary" }
+}
+```
+
+The summary comes from the same analysis. It does not reduce the number of
+requested rows or pseudocode bodies.
+
 Each batch schedules one provider read at a time, but has no shared input-count
 or aggregate retained-output allowance. It retains every requested row and full
-pseudocode body through Evidence construction. The MCP response budget checks
-complete delivery afterward; it does not bound provider work or retained batch
-state. Select small explicit batches when using this workflow. A general batch
-admission/output policy, including completed per-item facts when capacity is
-exhausted, remains unresolved.
+pseudocode body through Evidence construction. The agent result budget and the
+MCP transport response budget limit delivery. Provider work and retained batch
+state still grow with the number and size of requested bodies. Select small
+explicit batches when using this workflow.
+A general batch admission/output policy, including completed per-item facts when
+capacity is exhausted, remains unresolved.
 
 `decompile_all` (`rea decompile-all <target> --output <directory>`) writes one
 pseudocode file per analyzed function and returns only a manifest: counts, the
@@ -907,6 +939,19 @@ retained Evidence may omit the byte fields. Large binary sizes and offsets that
 cannot be represented as safe JSON integers retain an exact hexadecimal field;
 the corresponding numeric field is null. A section alignment too large to
 represent in bytes retains `alignment_exponent` instead.
+
+With `detail` omitted, `inspect_macho` returns the complete inspection inline
+when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+On MCP, an over-budget summary requires a session that retains Evidence and
+offers `inspect_analysis_view`. Other sessions receive the complete inspection,
+within the transport limit. The CLI can summarize larger results and normally
+keeps complete Evidence in its cache. `detail: "complete"` requests the complete
+inspection inline. `detail: "summary"` retains the complete
+Evidence and returns its `inspect_analysis_view` summary; use
+`normalized_result.parent_evidence_id` to page the retained facts. On the CLI,
+`--detail summary --evidence_output /absolute/path/macho.json` saves the
+complete Evidence bundle.
 
 Unknown or partially decoded commands retain their selected-slice-relative
 offset and size. Their unexamined fields are described in load-command coverage

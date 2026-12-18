@@ -3,10 +3,14 @@ import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
-import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
+import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
 import { hasApplePefMagic } from "./apple/pef.js";
-import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
+import {
+  hasDfuSePrefix,
+  isDfuSeFile,
+  isTruncatedDfuSe,
+} from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
 import {
@@ -81,7 +85,7 @@ import {
   hasRiffXma2Header,
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
-import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
+import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
 import { swfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
@@ -199,7 +203,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   when("unityfs", hasUnityFsHeader),
   when(
     "wxapkg",
-    (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
+    (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgMagic(prefix),
   ),
   when("apple-img4", hasImage4Prefix),
   when("apple-pef", hasApplePefMagic),
@@ -215,7 +219,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   when("glb", hasGlbHeader),
   when("ktx", hasKtx1Identifier),
   when("ktx2", hasKtx2Identifier),
-  when("ogg-opus", hasOggOpusHeader),
+  ({ prefix, fileSize }) =>
+    hasOggOpusHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ogg-opus" }
+      : undefined,
   when("riff-xma2", hasRiffXma2Header),
   when("bink2", hasBink2Header),
   when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
@@ -253,6 +260,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("bflt", hasBfltMagic),
   ({ prefix, suffix, fileSize }) => {
+    if (isTruncatedDfuSe(prefix, fileSize))
+      return { state: "recognized", format: "dfuse" };
     if (!hasDfuSePrefix(prefix)) return undefined;
     if (suffix === undefined) return { state: "needs-input", format: "dfuse" };
     return isDfuSeFile(prefix, suffix, fileSize)
@@ -341,7 +350,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     return { state: "recognized", format: "devicetree" };
   },
   when("labview-rsrc", hasLabviewRsrcHeader),
-  when("plist", hasBinaryPlistSignature),
+  when("plist", hasBinaryPlistHeaderPrefix),
   ({ prefix, fileSize }) =>
     megaDriveLayout(prefix, fileSize) === "plain"
       ? { state: "recognized", format: "mega-drive-rom" }

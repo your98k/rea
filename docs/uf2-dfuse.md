@@ -22,11 +22,17 @@ returns a fresh `output_root` containing one raw file per region.
 
 A file is UF2 only when its first 512 bytes are a complete block with all three
 magic numbers: `0x0A324655` and `0x9E5D5157` at the start and `0x0AB16F30` at
-the end. A file is DfuSe only when it begins with `DfuSe` and format version 1
-and ends with a 16-byte DFU 1.1a suffix: `bcdDFU` `0x011A`, the `UFD` signature
-and `bLength` 16. The suffix CRC is not part of recognition. The file name does
-not matter, and a file with only one of the DfuSe markers stays unrecognized.
-The container formats are `uf2` and `dfuse`.
+the end.
+
+A DfuSe file of at least 27 bytes must begin with `DfuSe` and format version 1.
+It must end with a 16-byte DFU 1.1a suffix with `bcdDFU` `0x011A`, the `UFD`
+signature, and `bLength` 16. CRC verification happens during decoding.
+REA also recognizes a file shorter than 27 bytes if it ends immediately after
+the `DfuSe` signature or has version 1 after that signature. Inspection and
+extraction report it as truncated, with the available byte count and the
+27-byte minimum.
+
+Recognition uses file bytes. The container formats are `uf2` and `dfuse`.
 
 ## UF2 regions and metadata
 
@@ -214,12 +220,14 @@ reader's region streams, cancellation and close behavior.
 
 ## Analyzing a region
 
-Inventory does not establish the CPU, byte order or memory map, or an entry
-point. To disassemble a region, extract it and open the region file with
-`open_binary` using format `raw-binary`, an architecture you choose, and
-`entry_point` set to the region start address; raw-binary maps file offset 0 at
-`entry_point`. Each region is opened separately, so references between regions
-are not resolved.
+Select the UF2 family or DfuSe target and use `extract_artifact` with the
+desired `occurrence_ids`. Two targets can share an address. A region may
+hold only data, such as DfuSe option bytes.
+
+For suspected code, follow the [region analysis steps](hex-records.md#analyzing-a-region).
+Confirm the CPU, mapping and entry independently. The default raw loader
+starts analysis at file offset zero. For a [Cortex-M image](providers/raw-binary.md#arm-m-profile-images)
+with a header, give the vector table address separately to derive Reset.
 
 ## Verification
 
