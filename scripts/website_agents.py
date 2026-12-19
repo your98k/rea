@@ -42,6 +42,10 @@ def escape_markdown_label(text):
     return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
+def escape_separator_lines(text):
+    return re.sub(r"^([ \t]*)(?=([-_])(?:[ \t]*\2){2,}[ \t]*$)", r"\1\\", text, flags=re.MULTILINE)
+
+
 class ReadingMarkdown(MarkdownConverter):
     def escape(self, text, parent_tags):
         if text and ("\\" in text or "[" in text or "]" in text):
@@ -50,13 +54,38 @@ class ReadingMarkdown(MarkdownConverter):
         text = escape_entity_prefixes(text)
         text = re.sub(r"^([ \t]*)>", r"\1&gt;", text, flags=re.MULTILINE)
         text = re.sub(r"^([ \t]*)(?=#{1,6}(?:[ \t]|$))", r"\1\\", text, flags=re.MULTILINE)
+        text = text.replace("`", r"\`")
+        text = re.sub(r"^([ \t]*)(?=~{3,})", r"\1\\", text, flags=re.MULTILINE)
+        if parent_tags.isdisjoint(("h1", "h2", "h3", "h4", "h5", "h6")):
+            text = re.sub(r"^([ \t]*)([0-9]{1,9}[.)]|[+-])(?=[ \t]|$)",
+                          lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
+            if "p" not in parent_tags:
+                text = escape_separator_lines(text)
         return text.replace("<", "&lt;")
+
+    def convert_p(self, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = escape_separator_lines(text)
+        return super().convert_p(el, text, parent_tags)
+
+    def convert_hN(self, n, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
+        return super().convert_hN(n, el, text, parent_tags)
 
     def convert_th(self, el, text, parent_tags):
         return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
 
     def convert_td(self, el, text, parent_tags):
         return super().convert_td(el, text.replace("|", r"\|"), parent_tags)
+
+    def convert_code(self, el, text, parent_tags):
+        if "_noformat" in parent_tags or text == text.strip(" "):
+            return super().convert_code(el, text, parent_tags)
+        longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+        delimiter = "`" * (longest + 1)
+        padding = " " if text.strip(" ") else ""
+        return f"{delimiter}{padding}{text}{padding}{delimiter}"
 
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
@@ -164,16 +193,19 @@ def index_guide(site, edition, path, main, indexes):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
 
+    title_text = heading_text(title)
+    if not title_text:
+        return ""
     target = edition / "guide-search.json"
-    if edition not in indexes and target.exists():
+    if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = [
-        [heading_text(heading), quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]
+        [label, quote(heading.parent["id"], safe="")]
+        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := heading_text(heading))
     ]
     indexes.setdefault(edition, []).append({
-        "title": heading_text(title), "path": route, "sections": sections,
+        "title": title_text, "path": route, "sections": sections,
     })
     return "../" * len(parts) + "guide-search.json"
 
@@ -193,12 +225,16 @@ def prepare_markdown(site):
 
     indexes = {}
     count = 0
-    for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
+    indexable_paths = []
+    for path, source, metadata in indexable_pages(site):
+        indexable_paths.append(path)
+        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
+            continue
         soup = BeautifulSoup(source, "html.parser")
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        main = soup.find("main", hidden=False)
+        main = soup.select_one("main:not([hidden], [hidden] *)")
         if main is None:
             continue
         for node in main.find_all(excluded):
@@ -250,3 +286,4 @@ def prepare_markdown(site):
     for edition, guides in indexes.items():
         write_json(edition / "guide-search.json", guides)
     print(f"Prepared Markdown for {count} reading pages.")
+    return indexable_paths

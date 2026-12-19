@@ -575,3 +575,78 @@ await test("finishing a keyboard calculation moves focus from disabled equals to
     true,
   );
 });
+
+await test("a queued showcase rotation cannot override the user's selected tab", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await setMotion(page, "no-preference");
+  const selected = page.locator("#showcase-tab-dino");
+  await selected.evaluate(async (tab) => {
+    document.querySelector(".showcase-progress").getAnimations()[0].finish();
+    tab.click();
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+  });
+  assert.equal(await selected.getAttribute("aria-selected"), "true");
+  assert.deepEqual(await progressAnimations(page), []);
+});
+
+await test("home controls work with legacy media query listeners", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.addInitScript(() => {
+    const match = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      const media = match(query);
+      return {
+        get matches() {
+          return media.matches;
+        },
+        addListener: media.addListener.bind(media),
+      };
+    };
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.reload();
+  assert.deepEqual(errors, []);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".showcase-progress").getAnimations().length === 1,
+    null,
+    { timeout: 3000 },
+  );
+  await page.locator("#showcase-tab-hero").press("ArrowRight");
+  assert.equal(
+    await page.locator("#showcase-tab-dino").getAttribute("aria-selected"),
+    "true",
+  );
+});
+
+await test("showcase tabs stay manual without the Web Animations API", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.addInitScript(() => {
+    delete Element.prototype.animate;
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await setMotion(page, "reduce");
+  await setMotion(page, "no-preference");
+  assert.deepEqual(errors, []);
+  await page.locator("#showcase-tab-hero").press("ArrowRight");
+  assert.ok(await page.locator("#showcase-panel-dino").isVisible());
+});

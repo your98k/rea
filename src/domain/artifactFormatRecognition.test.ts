@@ -504,11 +504,36 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   );
 });
 
-it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
+it("keeps a sampled Android sparse magic prefix out of the format", () => {
+  const prefix = mixedAndroidSparseImage().subarray(0, 3);
+  expect(
+    recognizeArtifactFormat({ prefix, fileSize: 4, espFlashLayout: false }),
+  ).toBeUndefined();
+});
+
+it("recognizes Hermes bytecode by its eight-byte magic or a file cut inside it", () => {
   const hermes = hermesBytecodeFixture();
   expect(recognize(hermes)).toMatchObject(recognizedFormat("hermes-bytecode"));
-  expect(recognize(hermes.subarray(0, 7))).toBeUndefined();
+  expect(recognize(hermes.subarray(0, 7))).toMatchObject(
+    recognizedFormat("hermes-bytecode"),
+  );
+  expect(
+    recognize(Buffer.concat([hermes.subarray(0, 7), Buffer.from([0])])),
+  ).toBeUndefined();
 });
+
+it.each([1, 2, 3, 4, 5, 6, 7])(
+  "keeps a %i-byte Hermes magic prefix of a larger file out of the format",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: hermesBytecodeFixture().subarray(0, length),
+        fileSize: 64,
+        espFlashLayout: false,
+      }),
+    ).toBeUndefined();
+  },
+);
 
 it("recognizes Android super geometry in raw images and templates", () => {
   for (const bytes of [
@@ -868,7 +893,9 @@ it("recognizes a Linux romfs image from its -rom1fs- prefix", () => {
   expect(recognize(romfs.subarray(0, 8))).toMatchObject(
     recognizedFormat("romfs"),
   );
-  expect(recognize(romfs.subarray(0, 7))).toBeUndefined();
+  expect(recognize(romfs.subarray(0, 7))).toMatchObject(
+    recognizedFormat("romfs"),
+  );
 });
 
 it("recognizes EVTX by its complete signature, independently of structural validity", () => {

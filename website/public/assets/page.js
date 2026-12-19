@@ -1,8 +1,22 @@
 function headingLabel(heading) {
+  for (let parent = heading.parentNode; parent; parent = parent.parentNode) {
+    if (
+      parent.nodeType === 1 &&
+      (parent.hidden ||
+        parent.getAttribute?.("aria-hidden") === "true" ||
+        (parent.tagName === "DETAILS" &&
+          !parent.open &&
+          !Array.from(parent.children)
+            .find((child) => child.tagName === "SUMMARY")
+            ?.contains(heading)))
+    )
+      return "";
+  }
   if (!heading.childNodes) return heading.textContent.trim();
   const collect = (node) => {
     if (node.nodeType === 3) return node.textContent;
     if (node.nodeType !== 1 || node.hidden) return "";
+    if (node.getAttribute("aria-hidden") === "true") return "";
     if (node.tagName === "BR") return " ";
     if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
     return Array.from(node.childNodes, collect).join("");
@@ -44,6 +58,8 @@ function initializeScrollProgress() {
 
   window.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", schedule, { passive: true });
+  if ("ResizeObserver" in window)
+    new ResizeObserver(schedule).observe(document.body);
   update();
 }
 
@@ -70,11 +86,14 @@ function initializeSectionEnhancements(t) {
   );
   const headings = sections
     .map((section) => {
-      const heading = section.querySelector("h2");
-      if (heading === null) return null;
-      return { section, heading, text: headingLabel(heading) };
+      for (const heading of section.querySelectorAll("h2")) {
+        if (heading.closest(".article-section[id]") !== section) continue;
+        const text = headingLabel(heading);
+        if (text !== "") return { section, heading, text };
+      }
+      return null;
     })
-    .filter(Boolean);
+    .filter((heading) => heading !== null);
 
   const announce = createToast();
   const labelUpdates = [];
@@ -92,9 +111,9 @@ function initializeSectionEnhancements(t) {
     labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
-      const base = `${window.location.origin}${window.location.pathname}`;
-      const url = `${base}${window.location.search}#${section.id}`;
-      window.history.replaceState(null, "", `#${section.id}`);
+      const url = new URL(`#${section.id}`, window.location.href).href;
+
+      window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
       const revision = ++copyRevision;
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -111,6 +130,8 @@ function initializeSectionEnhancements(t) {
         announce(t("Link added to address bar"));
       }
     });
+    if (!heading.hasAttribute("aria-label"))
+      heading.setAttribute("aria-label", text);
     heading.appendChild(button);
   });
 
@@ -190,7 +211,9 @@ function initializeSectionEnhancements(t) {
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     markCurrent(current.link);
   };
