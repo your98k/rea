@@ -1,11 +1,18 @@
 import { hasBamlHeader } from "./managed/baml.js";
 import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
-import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
-import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
+import {
+  ANDROID_BOOT_MAGIC,
+  hasAndroidBootImageMagic,
+  hasAndroidBootImageMagicPrefix,
+} from "./androidBootImageFormat.js";
+import {
+  hasAndroidDtboMagic,
+  hasTruncatedAndroidDtboMagic,
+} from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
-import { hasApplePefMagic } from "./apple/pef.js";
+import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
   hasDfuSePrefix,
   isDfuSeFile,
@@ -18,11 +25,11 @@ import {
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
-import { hasUf2Block } from "./firmware/uf2.js";
+import { recognizeUf2 } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
-import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
+import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
@@ -40,20 +47,31 @@ import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
-import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
+import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
+import {
+  hasQualcommMbnHeader,
+  inspectQualcommMbnImage,
+} from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
-import { hasUnityFsHeader } from "./unityfsFormat.js";
+import {
+  hasUnityFsHeader,
+  hasUnityFsHeaderPrefix,
+  UNITYFS_SIGNATURE,
+} from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import {
   hasMamSignature,
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
-import { hasAuditdLogRecord } from "./linux/auditdLog.js";
+import {
+  hasAuditdLogRecord,
+  isTruncatedAuditdRecordHeader,
+} from "./linux/auditdLog.js";
 import {
   hasKubernetesAuditEvent,
   kubernetesAuditNeedsMore,
@@ -86,7 +104,7 @@ import {
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
-import { swfSignature } from "./swfSignature.js";
+import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 export const STANDALONE_ARTIFACT_FORMATS = [
@@ -188,25 +206,33 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) => {
     if (nesContainerFormat(prefix) === undefined) return undefined;
     const layout = parseInesLayout(prefix, fileSize);
-    return layout.ok
+    return layout.ok ||
+      (layout.error.kind === "truncated" && layout.error.field === "header")
       ? { state: "recognized", format: "ines" }
       : { state: "refused", format: "ines", reason: layout.error.detail };
   },
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
   when("zip", hasZipSignature),
-  ({ prefix }) =>
-    recognizeTarPrefix(prefix) === undefined
+  ({ prefix, fileSize }) =>
+    recognizeTarPrefix(prefix, fileSize) === undefined
       ? undefined
       : { state: "recognized", format: "tar" },
   when("godot-pck", hasGodotPckHeader),
-  when("unityfs", hasUnityFsHeader),
+  ({ prefix, fileSize }) =>
+    hasUnityFsHeader(prefix) ||
+    (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
+      ? { state: "recognized", format: "unityfs" }
+      : undefined,
   when(
     "wxapkg",
     (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgMagic(prefix),
   ),
   when("apple-img4", hasImage4Prefix),
-  when("apple-pef", hasApplePefMagic),
+  ({ prefix, fileSize }) =>
+    hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
+      ? { state: "recognized", format: "apple-pef" }
+      : undefined,
   when("mql-program", hasMqlProgramMagic),
   when("romfs", hasRomfsMagic),
   ({ prefix }) => {
@@ -217,8 +243,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("dds", hasDdsHeader),
   when("glb", hasGlbHeader),
-  when("ktx", hasKtx1Identifier),
-  when("ktx2", hasKtx2Identifier),
+  ({ prefix, fileSize }) =>
+    hasKtx1Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasKtx2Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx2" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasOggOpusHeader(prefix, fileSize)
       ? { state: "recognized", format: "ogg-opus" }
@@ -236,8 +268,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("nso", hasNsoMagic),
   when("nro", hasNroMagic),
-  when("android-boot-image", hasAndroidBootImageMagic),
-  when("android-dtbo", hasAndroidDtboMagic),
+  ({ prefix, fileSize }) =>
+    hasAndroidBootImageMagic(prefix) ||
+    (fileSize < ANDROID_BOOT_MAGIC.length &&
+      hasAndroidBootImageMagicPrefix(prefix))
+      ? { state: "recognized", format: "android-boot-image" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAndroidDtboMagic(prefix) ||
+    hasTruncatedAndroidDtboMagic(prefix, fileSize)
+      ? { state: "recognized", format: "android-dtbo" }
+      : undefined,
   when("android-vbmeta", hasAndroidVbmetaMagic),
   whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
   whenClaimed("ubi-image", recognizeUbiImage),
@@ -246,7 +287,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const format = detectHexRecordEncoding(prefix);
     return format === undefined ? undefined : { state: "recognized", format };
   },
-  when("uf2", hasUf2Block),
+  whenClaimed("uf2", recognizeUf2),
   ({ prefix, fileSize }) => {
     const claim = amigaHunkPrefixDecision(prefix, fileSize);
     if (claim === undefined) return undefined;
@@ -304,10 +345,18 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     "windows-prefetch",
     (prefix) => hasPrefetchSignature(prefix) || hasMamSignature(prefix),
   ),
-  when("swf", (prefix) => swfSignature(prefix) !== undefined),
+  ({ prefix, fileSize }) =>
+    swfSignature(prefix) !== undefined ||
+    truncatedSwfSignature(prefix, fileSize) !== undefined
+      ? { state: "recognized", format: "swf" }
+      : undefined,
   when("ntfs-mft", hasMftFileRecordHeader),
   when("systemd-journal", hasSystemdJournalHeader),
-  when("auditd-log", hasAuditdLogRecord),
+  ({ prefix, fileSize }) =>
+    hasAuditdLogRecord(prefix) ||
+    (prefix.length >= fileSize && isTruncatedAuditdRecordHeader(prefix))
+      ? { state: "recognized", format: "auditd-log" }
+      : undefined,
   ({ prefix, fileSize, kubernetesAuditEvent }) => {
     if (
       kubernetesAuditEvent === undefined &&
@@ -359,7 +408,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasAndroidSuperGeometry(prefix) && !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
       : undefined,
-  whenClaimed("game-boy-rom", gameBoyRomRecognition),
+  when("game-boy-rom", hasGameBoyRomSignature),
   whenClaimed("gba-rom", gbaRomRecognition),
   when("nds", hasNdsHeader),
   ({ prefix, fileSize }) =>
@@ -372,6 +421,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
 export type RecognizedArtifactFormat = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
 >["format"];
+
+export const isTruncatedQualcommMbnSelection = (
+  selectedPath: string,
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  hasQualcommMbnFilename(selectedPath) &&
+  inspectQualcommMbnImage(prefix, fileSize).kind === "truncated" &&
+  !claimsExecutableHeader(prefix, fileSize);
 
 export const recognizeArtifactFormat = (
   input: ArtifactRecognitionInput,

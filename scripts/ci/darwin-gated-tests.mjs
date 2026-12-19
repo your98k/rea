@@ -58,6 +58,15 @@ const directMemberName = (node) =>
     ? node.property.name
     : undefined;
 
+const unconditionalSuiteCallbacks = new Set(["describe", "suite"]);
+const unconditionalSuiteModifiers = new Set(["each", "for"]);
+
+const isParameterizedSuite = (callee) =>
+  callee.type === "MemberExpression" &&
+  callee.object.type === "Identifier" &&
+  unconditionalSuiteCallbacks.has(callee.object.name) &&
+  unconditionalSuiteModifiers.has(directMemberName(callee));
+
 const hasReadOnlyArrayReferences = (binding, checked) => {
   if (checked.has(binding)) return true;
   checked.add(binding);
@@ -74,10 +83,14 @@ const hasReadOnlyArrayReferences = (binding, checked) => {
       );
     }
     return (
-      reference.key === "object" &&
-      directMemberName(parent.node) === "includes" &&
-      parent.key === "callee" &&
-      parent.parentPath.isCallExpression()
+      (reference.key === "object" &&
+        directMemberName(parent.node) === "includes" &&
+        parent.key === "callee" &&
+        parent.parentPath.isCallExpression()) ||
+      (reference.listKey === "arguments" &&
+        reference.key === 0 &&
+        parent.isCallExpression() &&
+        isParameterizedSuite(parent.node.callee))
     );
   });
 };
@@ -98,15 +111,15 @@ const evaluate = (path, platform, resolving = new Set()) => {
   const { node } = path;
   if (!node) return UNKNOWN;
   const visit = (child) => evaluate(child, platform, resolving);
+  if (isExpressionWrapper(path)) return visit(path.get("expression"));
   switch (node.type) {
+    case "TemplateLiteral":
+      return node.expressions.length === 0
+        ? node.quasis[0].value.cooked
+        : UNKNOWN;
     case "StringLiteral":
     case "BooleanLiteral":
       return node.value;
-    case "TSAsExpression":
-    case "TSSatisfiesExpression":
-    case "TSNonNullExpression":
-    case "ParenthesizedExpression":
-      return visit(path.get("expression"));
     case "Identifier": {
       const init = constantInitializer(path);
       if (init === undefined || resolving.has(init.node)) return UNKNOWN;
@@ -134,6 +147,12 @@ const evaluate = (path, platform, resolving = new Set()) => {
       const right = visit(path.get("right"));
       if (!known(left) || !known(right)) return UNKNOWN;
       return negated ? left !== right : left === right;
+    }
+    case "ConditionalExpression": {
+      const condition = visit(path.get("test"));
+      return known(condition)
+        ? visit(path.get(condition ? "consequent" : "alternate"))
+        : UNKNOWN;
     }
     case "LogicalExpression": {
       const left = visit(path.get("left"));
@@ -208,13 +227,96 @@ const isEmptyArray = (path, aliases) => {
     );
 };
 
-const hasExplicitCases = (path) =>
-  caseArray(path, new Set())?.some(
+const hasExplicitCases = (path, aliases) =>
+  caseArray(path, aliases)?.some(
     (item) => item !== null && item.type !== "SpreadElement",
   ) ?? false;
 
 const calleeMethod = (node) =>
   node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
+
+const hasWindowsSuiteCases = (path, resolving = new Set()) => {
+  if (isExpressionWrapper(path))
+    return hasWindowsSuiteCases(path.get("expression"), resolving);
+  if (path.isIdentifier()) {
+    const init = readOnlyArrayInitializer(path);
+    if (init === undefined || resolving.has(init.node)) return false;
+    resolving.add(init.node);
+    return hasWindowsSuiteCases(init, resolving);
+  }
+  if (path.isConditionalExpression()) {
+    const condition = evaluate(path.get("test"), "win32");
+    return (
+      typeof condition === "boolean" &&
+      hasWindowsSuiteCases(
+        path.get(condition ? "consequent" : "alternate"),
+        resolving,
+      )
+    );
+  }
+  return hasExplicitCases(path);
+};
+
+const isUnconditionalSuiteCallee = (callee) => {
+  if (callee.isIdentifier())
+    return unconditionalSuiteCallbacks.has(callee.node.name);
+  if (!callee.isCallExpression()) return false;
+  if (!isParameterizedSuite(callee.node.callee)) return false;
+  const [cases] = callee.get("arguments");
+  return cases !== undefined && hasWindowsSuiteCases(cases);
+};
+
+const isUnconditionalSuiteCallback = (path) => {
+  if (!path.isFunction()) return false;
+  const call = path.parentPath;
+  if (!call.isCallExpression()) return false;
+  if (!isUnconditionalSuiteCallee(call.get("callee"))) return false;
+  const [, second, third] = call.get("arguments");
+  if (second === path) return third === undefined || third.isNumericLiteral();
+  if (third !== path || !second.isObjectExpression()) return false;
+  return second.get("properties").every((property) => {
+    if (!property.isObjectProperty() || property.node.computed) return false;
+    const key = property.get("key");
+    const name = key.isIdentifier()
+      ? key.node.name
+      : key.isStringLiteral()
+        ? key.node.value
+        : undefined;
+    return (
+      (name !== "skip" && name !== "todo") ||
+      property.get("value").isBooleanLiteral({ value: false })
+    );
+  });
+};
+
+const isRegisteredOnWindows = (path) => {
+  for (let child = path; child.parentPath !== null; child = child.parentPath) {
+    const parent = child.parentPath;
+    if (parent.isFunction() && !isUnconditionalSuiteCallback(parent))
+      return false;
+    if (
+      (parent.isIfStatement() || parent.isConditionalExpression()) &&
+      child.key !== "test"
+    ) {
+      const condition = evaluate(parent.get("test"), "win32");
+      if (
+        !known(condition) ||
+        Boolean(condition) !== (child.key === "consequent")
+      )
+        return false;
+    }
+    if (parent.isLogicalExpression() && child.key === "right") {
+      const condition = evaluate(parent.get("left"), "win32");
+      if (
+        parent.node.operator === "??" ||
+        !known(condition) ||
+        Boolean(condition) !== (parent.node.operator === "&&")
+      )
+        return false;
+    }
+  }
+  return true;
+};
 
 function* caseConditions(argument) {
   const pending = new Set([argument]);
@@ -243,7 +345,7 @@ const hasPlatformGate = (source, target) => {
   let gated = false;
   traverse(tree, {
     CallExpression(path) {
-      if (windows && path.getFunctionParent() !== null) return;
+      if (windows && !isRegisteredOnWindows(path)) return;
       const method = calleeMethod(path.node);
       const [argument] = path.get("arguments");
       if (!argument) return;
@@ -263,7 +365,7 @@ const hasPlatformGate = (source, target) => {
           );
           if (
             (windows
-              ? hasExplicitCases(availableCases)
+              ? hasExplicitCases(availableCases, new Set())
               : !isEmptyArray(availableCases)) &&
             excludedHosts.every((host) => {
               const onHost = evaluate(test, host);

@@ -20,8 +20,14 @@ const script = fileURLToPath(
 const DIRECTORY = "tests/boundary/filesystem";
 
 const FIXTURES = {
+  "darwinTemplate.test.ts":
+    'it.runIf(process.platform === `darwin`)("runs", () => {});',
+  "dynamicTemplate.test.ts":
+    'const target = process.env.TARGET ?? "darwin"; it.runIf(process.platform === `darwin${target}`)("dynamic", () => {});',
   "darwinSkip.test.ts": `it.skipIf(process.platform !== "darwin")("runs", () => {});`,
   "darwinRun.test.ts": `describe.runIf(process.platform === "darwin")("runs", () => {});`,
+  "darwinConditional.test.ts": `const supported = process.platform === "darwin" ? process.arch === "arm64" : false; it.runIf(supported)("arm", () => {});`,
+  "portableConditional.test.ts": `it.skipIf(process.platform === "darwin" ? false : process.env.SKIP === "1")("optional", () => {});`,
   "darwinConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.skipIf(!onDarwin)("runs", () => {});`,
   "darwinArm64.test.ts": `it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("runs", () => {});`,
   "darwinCaseConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.each(["portable", ...(onDarwin ? ["plist"] : [])])("%s", () => {});`,
@@ -60,6 +66,7 @@ const GATED = [
   "darwinArrayAlias.test.ts",
   "darwinCaseConstant.test.ts",
   "darwinCases.test.ts",
+  "darwinConditional.test.ts",
   "darwinConstant.test.ts",
   "darwinEmptyAlias.test.ts",
   "darwinLocalCases.test.ts",
@@ -72,6 +79,7 @@ const GATED = [
   "darwinSkip.test.ts",
   "darwinSpread.test.ts",
   "darwinSpreadEmptyAlias.test.ts",
+  "darwinTemplate.test.ts",
   "notLinux.test.ts",
 ].map((name) => `${DIRECTORY}/${name}`);
 

@@ -129,6 +129,9 @@ jobs:
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: &checkout-http-stall
+          GIT_HTTP_LOW_SPEED_LIMIT: "1"
+          GIT_HTTP_LOW_SPEED_TIME: "30"
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           fetch-depth: ${{ (env.CI_FULL == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH != 'true') || (github.event_name == 'schedule' && github.event.schedule != '23 1,5,7,11,13,17,19,23 * * *')) && 1 || 0 }}
@@ -137,6 +140,7 @@ jobs:
             /.nvmrc
             /scripts/ci/
             /scripts/lib/
+            /scripts/verify/source-tokens.mjs
             ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_CLASSIFIER_INPUTS || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1631,13 +1635,18 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-http-stall
         with:
           filter: blob:none
           sparse-checkout: |
             .nvmrc
             scripts/ci
           sparse-checkout-cone-mode: false
+      - name: Provision pinned Node for the final CI gate
+        id: gate-node
+        run: bash scripts/ci/install-required-node.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate-node.outputs.fallback == 'true'
         with:
           package-manager-cache: false
           node-version-file: .nvmrc

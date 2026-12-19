@@ -172,7 +172,11 @@ def collect_contributors():
     for number, page in enumerate(pages, 1):
         if page.get("errors"):
             raise ValueError(f"Incomplete GitHub contributor attribution: GraphQL errors on page {number}")
-        for commit in page["data"]["repository"]["object"]["history"]["nodes"]:
+        history = page["data"]["repository"]["object"]["history"]
+        expect_more = number < len(pages)
+        if history.get("pageInfo", {}).get("hasNextPage") is not expect_more:
+            raise ValueError(f"Incomplete GitHub commit history: inconsistent pagination on page {number}")
+        for commit in history["nodes"]:
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
@@ -242,7 +246,11 @@ def link_relations(attributes):
     return (attributes.get("rel") or "").lower().split()
 
 
-class _TemplateContent:
+HTML_RAW_TEXT = (*HTMLParser.CDATA_CONTENT_ELEMENTS, "xmp", "iframe", "noembed", "noframes")
+HTML_TEXT_WITH_ENTITIES = ("title", "textarea")
+
+
+class ElementContext:
     FOREIGN_HTML_STARTS = frozenset((
         "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 "
         "head hr i img li listing menu meta nobr ol p pre ruby s small span strong "
@@ -267,19 +275,20 @@ class _TemplateContent:
             return tag == "svg"
         return name in ("mi", "mo", "mn", "ms", "mtext") and tag not in ("mglyph", "malignmark")
 
-    def start(self, tag, attrs, self_closing):
-        namespace = "html"
+    def namespace_for(self, tag, attrs):
         if self.elements and not self._accepts_html(self.elements[-1], tag):
-            namespace = self.elements[-1][1]
             if tag in self.FOREIGN_HTML_STARTS or (
                 tag == "font" and any(name in ("color", "face", "size") for name, _ in attrs)
             ):
-                while self.elements and not self._accepts_html(self.elements[-1], tag):
-                    self.elements.pop()
-                namespace = "html"
-        if namespace == "html" and tag in ("svg", "math"):
-            namespace = tag
+                return "html"
+            return self.elements[-1][1]
+        return tag if tag in ("svg", "math") else "html"
+
+    def start(self, tag, attrs, self_closing):
+        namespace = self.namespace_for(tag, attrs)
         if namespace == "html":
+            while self.elements and not self._accepts_html(self.elements[-1], tag):
+                self.elements.pop()
             if tag != "template" and tag not in self.HTML_VOID_ELEMENTS:
                 self.elements.append((tag, namespace, False))
         elif not self_closing:
@@ -300,23 +309,33 @@ class _TemplateContent:
         return tag == "template"
 
 
+def first_attributes(attrs):
+    seen = set()
+    unique = []
+    for name, value in attrs:
+        if name not in seen:
+            seen.add(name)
+            unique.append((name, value))
+    return unique
+
+
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
-    HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noscript", "noframes", "script", "style", "template"}
-    TEXT_WITH_ENTITIES = ("title", "textarea")
-    CDATA_CONTENT_ELEMENTS = (
-        *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
-        "xmp", "iframe", "noembed", "noframes",
-    )
+    AFTER_HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noframes", "script", "style", "template"}
+    HEAD_CONTENT = AFTER_HEAD_CONTENT | {"noscript"}
+    TEXT_WITH_ENTITIES = HTML_TEXT_WITH_ENTITIES
+    CDATA_CONTENT_ELEMENTS = (*HTML_RAW_TEXT, *TEXT_WITH_ENTITIES)
 
     def __init__(self):
         super().__init__()
         self.in_head = False
         self.body_started = False
         self._templates = []
+        self._elements = ElementContext()
         self.in_title = False
         self.titles = []
+        self.implicit_head_start_position = None
         self.head_end_position = None
         self.body_end_position = None
         self.html_end_position = None
@@ -328,20 +347,30 @@ class HeadTitleParser(HTMLParser):
     def _start_template_content(self, tag, attrs, self_closing):
         namespace = self._templates[-1].start(tag, attrs, self_closing)
         if namespace == "html" and tag == "template":
-            self._templates.append(_TemplateContent())
+            self._templates.append(ElementContext())
         return namespace
 
     def handle_starttag(self, tag, attrs):
+        self.handle_element_start(tag, first_attributes(attrs))
+
+    def handle_element_start(self, tag, attrs):
         if self._templates:
             self._start_template_content(tag, attrs, self_closing=False)
             return
-        if tag == "head" or tag in self.HEAD_CONTENT:
-            if not self.body_started and self.head_end_position is None:
+        namespace = self._elements.start(tag, attrs, self_closing=False)
+        if tag == "template" and namespace != "html":
+            return
+        if not self.body_started:
+            before_head_end = self.head_end_position is None
+            head_content = self.HEAD_CONTENT if before_head_end else self.AFTER_HEAD_CONTENT
+            if tag in head_content or (tag == "head" and before_head_end):
+                if before_head_end and not self.in_head and tag != "head":
+                    self.implicit_head_start_position = self.getpos()
                 self.in_head = True
-        elif tag != "html" and not self.body_started:
-            self._start_body()
+            elif tag not in ("html", "head"):
+                self._start_body()
         if tag == "template":
-            self._templates.append(_TemplateContent())
+            self._templates.append(ElementContext())
             return
         if self.in_head and tag == "title":
             self.in_title = True
@@ -350,22 +379,30 @@ class HeadTitleParser(HTMLParser):
             self.handle_head_tag(tag, attrs)
 
     def handle_startendtag(self, tag, attrs):
+        attrs = first_attributes(attrs)
         if self._templates:
             namespace = self._start_template_content(tag, attrs, self_closing=True)
             if namespace == "html" and tag in self.CDATA_CONTENT_ELEMENTS:
                 self.set_cdata_mode(tag)
-        elif tag == "template":
-            self.handle_starttag(tag, attrs)
         elif (
-            not self.body_started
-            and self.head_end_position is None
-            and tag in self.HEAD_CONTENT
-            and tag in self.CDATA_CONTENT_ELEMENTS
+            (tag == "template" or tag in self.CDATA_CONTENT_ELEMENTS)
+            and self._elements.namespace_for(tag, attrs) == "html"
         ):
-            self.handle_starttag(tag, attrs)
-            self.set_cdata_mode(tag)
+            self.handle_element_start(tag, attrs)
+            if tag != "template":
+                self.set_cdata_mode(tag)
         else:
-            super().handle_startendtag(tag, attrs)
+            namespace = self._elements.namespace_for(tag, attrs)
+            self.handle_element_start(tag, attrs)
+            if namespace != "html" or tag in self._elements.HTML_VOID_ELEMENTS:
+                self.handle_endtag(tag)
+
+    def set_cdata_mode(self, elem, *args, **kwargs):
+        """Enter text mode only for HTML elements, not foreign SVG or MathML names."""
+        context = self._templates[-1] if self._templates else self._elements
+        if not context.elements or context.elements[-1][:2] != (elem, "html"):
+            return
+        super().set_cdata_mode(elem, *args, **kwargs)
 
     def handle_head_tag(self, tag, attrs):
         pass
@@ -384,6 +421,7 @@ class HeadTitleParser(HTMLParser):
             if self._templates[-1].end(tag):
                 self._templates.pop()
             return
+        self._elements.end(tag)
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
         if tag == "html" and self.html_end_position is None:
@@ -394,7 +432,9 @@ class HeadTitleParser(HTMLParser):
             self.in_title = False
 
     def handle_data(self, data):
-        if self.template_depth:
+        if self.template_depth or any(
+            tag in ("script", "style") for tag, _, _ in self._elements.elements
+        ):
             return
         if data.startswith("\ufeff") and self.getpos() == (1, 0):
             data = data[1:]
@@ -570,6 +610,13 @@ def sync_pages(root, check=False):
     return [path for path, _ in changes]
 
 
+def available_markdown_sidecar(site, path):
+    sidecar = path.with_suffix(".md")
+    if sidecar.exists() or sidecar.is_symlink():
+        raise ValueError(f"Generated Markdown would overwrite {sidecar.relative_to(site).as_posix()}")
+    return sidecar
+
+
 def new_page(root, route, title, description):
     """Create a draft reading page with correct depth, metadata and shared regions."""
     parts = PurePosixPath(route)
@@ -580,16 +627,23 @@ def new_page(root, route, title, description):
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
+    from website_i18n import languages, reading_pages
+    inventory = languages(root)
+    if alias in {language["code"].casefold() for language in inventory[1:]}:
+        original = site.joinpath(*parts.parts[1:], "index.html")
+        if original in reading_pages(site):
+            raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
     path = site.joinpath(*parts.parts, "index.html")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
     if path.exists():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
+    available_markdown_sidecar(site, path)
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
     )
-    blocks = shared_blocks(root, path, source)
+    blocks = shared_blocks(root, path, source, inventory=inventory)
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -681,7 +735,7 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-links.py"):
+            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(
                 [
@@ -689,6 +743,7 @@ def main():
                     "--test",
                     "website/worker.test.mjs",
                     "website/home-art-theme.test.mjs",
+                    "website/page-enhancements.test.mjs",
                     "website/language-suggestion.test.mjs",
                     "website/guide-search-casing.test.mjs",
                 ],
