@@ -98,7 +98,7 @@ Before applying changes, REA checks your current configuration. The plan lists:
 
 - an existing Hopper installation, a verified existing Ghidra installation, or the official Hopper package it proposes to install;
 - each detected agent configuration path;
-- each selected REA skill destination;
+- each selected REA skill destination that needs installation;
 - external software, network origins, integrity evidence, and package-manager
   commands.
 
@@ -214,8 +214,12 @@ while setup is applying it.
 
 The bundled skill is installed in each selected client's personal skill directory.
 See [client configuration](client-configuration.md) for client-specific roots,
-profiles, and environment overrides. A mixed selection plans each distinct
-destination. Selecting the skill without a client uses `~/.agents/skills`.
+profiles, and environment overrides. A mixed selection checks each distinct
+destination and plans only the copies that need installation; a destination
+whose installed files already match the bundled skill adds no install action.
+Setup still validates every selected destination. After setup completes,
+`doctor.scope.skill_clients` lists the selected skill clients. Selecting the skill
+without a client uses `~/.agents/skills`.
 Setup leaves existing skill copies in other locations untouched.
 Setup refuses symbolic links at the selected skill directory or its managed
 `references` directory, matching uninstall and update's ownership rules. Use a
@@ -715,7 +719,7 @@ A source build or a later release is required for functionality added to main
 after the installed release. Package startup alone does not verify a provider's real
 platform workflow.
 
-To check the published version, run `npm view rea-agents dist-tags.latest`.
+To check the published version, run `npm view rea-agents@latest dist-tags.latest`.
 Use the connected server's actual tool list and advertised input schemas for
 feature selection. The same package version string in a development checkout
 does not establish that its bytes match the npm tarball. Update a registration
@@ -794,17 +798,20 @@ npx rea-agents setup --client codex --skill=false --dry-run --json
 
 Review the exact changes before approving the same scope. The skills.sh
 route can select newer repository instructions, so follow actual server schemas
-and the release boundary above. Static JavaScript CLI inspection can proceed
-while MCP is unavailable:
+and the release boundary above. You or your agent can inspect a JavaScript
+application while MCP is unavailable. The command works without a native
+analysis engine.
 
 ```bash
 npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
 ```
 
-It returns the complete Evidence record directly and requires no native engine.
-Provider failures in doctor do not prevent unrelated target-free tools. To check
-readiness for one task instead of auditing every integration, see
-[Check readiness for your task](#check-readiness-for-your-task).
+If the result fits, the command prints the complete Evidence. For a larger
+result, follow the returned instructions to read the saved copy or rerun
+with `--detail complete` if no copy was saved. The [CLI guide](cli.md#run-a-command)
+shows how to save the complete record and read just the part you need.
+To check the tools needed for a particular task, use
+[scoped readiness checks](#check-readiness-for-your-task).
 
 ## Supported agents
 

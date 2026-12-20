@@ -2,6 +2,20 @@
 
 REA integrates native Chrome DevTools Protocol inspection and precise V8 coverage through two composable tools. Supply an existing loopback CDP endpoint and a page target from `list_browser_targets`. With omitted origins, REA selects the page's current HTTP(S) origin. The browser and page remain externally owned.
 
+If you listed targets through a
+[browser WebSocket](browser-observation.md#browsers-without-http-discovery),
+reuse that endpoint and pass the page's `target_id` separately. For example,
+with `BROWSER_WS` set to the loopback `ws://127.0.0.1:9222/devtools/browser/<id>`
+URL, select the intended page from `normalized_result.targets`:
+
+```bash
+rea list-browser-targets "$BROWSER_WS" --json
+rea inspect-web-event-listeners "$BROWSER_WS" TARGET_ID '#submit' --json
+```
+
+A page WebSocket ending in `/devtools/page/<target_id>` returns
+`invalid_request` for the endpoint even when the page ID is correct.
+
 ## Observe execution
 
 ```bash
@@ -93,7 +107,31 @@ Observed script metadata remains available when ownership is unknown; source tex
 rea inspect-web-event-listeners http://127.0.0.1:9222 TARGET_ID '#submit' --json
 ```
 
-MCP: `inspect_web_event_listeners` with the same scope and an explicit CSS `selector`. Native DOM selection inspects the first matching node in the main document. A missing match is an explicit empty result.
+MCP: `inspect_web_event_listeners` with the same scope and an explicit CSS `selector`. Native DOM selection inspects the first matching node in the main document.
+
+If `normalized_result.listeners` is empty, check `selected_node.match` in
+the same result:
+
+- `not_found` means the selector matched no node. `backend_node_id` is null.
+- `found` means the first match returned no direct listeners. For example,
+  if only the second of two buttons has a click handler, `button` can return
+  an empty list. Use `#submit` if that is the second button's ID.
+
+A malformed selector such as `[` returns `invalid_request`.
+
+Two `click` rows can share the same callback location. Check `use_capture`
+before counting them as duplicates. For example, a button can register the
+same function twice:
+
+```js
+button.addEventListener("click", handle, { capture: true, once: true });
+button.addEventListener("click", handle);
+```
+
+Repeated inspections leave both registrations in place. After a click that
+invokes both, only the row with `use_capture: false` remains. Its
+`execution` is still `unknown` because the listener list records only
+current registrations.
 
 The result contains directly registered listener types/flags, callback coordinates, source identity/text/digest and execution unknowns. REA uses native DOM/DOMDebugger operations and releases its own remote object group. It never invokes a listener or dispatches an event. Delegated ancestor listeners, descendants, closed shadow roots and framework registries are not enumerated.
 

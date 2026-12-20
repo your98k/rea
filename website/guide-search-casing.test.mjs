@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-await test("Turkish guide search preserves casing and reconciles restored input", async (t) => {
+await test("Guide search preserves locale casing, folds width, and reconciles restored input", async (t) => {
   const makeElement = () => ({
     children: [],
     events: {},
@@ -47,6 +47,19 @@ await test("Turkish guide search preserves casing and reconciles restored input"
           path: "/tr/guides/setup/",
           sections: [
             ["IDA kurulumu", "ida"],
+            ["২. একটি কোডিং এজেন্ট বেছে নিন", "choose-agent"],
+            ["2. CSV কোথায় লেখা হয় জিজ্ঞাসা করুন", "ask"],
+            ["Where does “Export notes” go?", "english"],
+            ["Wohin führt „Notizen exportieren“?", "german"],
+            ["Où va « Exporter les notes » ?", "french"],
+            ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
+            ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
+            ["ഡെസ്\u200cക്\u200cടോപ്പ് ആപ്പിനായി ഒരു പരിസ്ഥിതി നിർമ്മിക്കുക", "desktop"],
+            ["ماذا يحدث عندما تنقر Export؟", "browser-ar"],
+            [
+              "Que se passe-t-il quand vous cliquez sur Exporter ?",
+              "browser-fr",
+            ],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
             ["Bilgisayarınızı hazırlayın", "computer"],
@@ -79,6 +92,31 @@ await test("Turkish guide search preserves casing and reconciles restored input"
   assert.equal(list.children[0].children[0].href.hash, "#ida");
   assert.deepEqual(await lookup("IDA kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
+  assert.deepEqual(await lookup("ｉｄａ kurulumu"), ["#ida"]);
+  assert.deepEqual(await lookup('"Export notes"'), [
+    "#english",
+    "#french",
+    "#chinese",
+  ]);
+  assert.deepEqual(await lookup('"Notizen exportieren"'), ["#german"]);
+  assert.deepEqual(await lookup('"Exporter les notes"'), ["#french"]);
+  assert.deepEqual(await lookup("'Export notes'"), []);
+  document.documentElement.lang = "bn";
+  for (const step of ["2.", "২.", "２."]) {
+    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
+  }
+  assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
+  assert.deepEqual(await lookup("২. CSV"), ["#ask"]);
+  assert.deepEqual(await lookup("৩. CSV"), []);
+  document.documentElement.lang = "ml";
+  assert.deepEqual(await lookup("ഡെസ്ക്ടോപ്പ്"), ["#desktop"]);
+  assert.deepEqual(await lookup("ഡെസ്\u200cക്\u200cടോപ്പ്"), ["#desktop"]);
+  assert.deepEqual(await lookup("\u200c"), []);
+  document.documentElement.lang = "ja";
+  assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("Ghidra ｾｯﾄｱｯﾌﾟ"), ["#ja-ghidra"]);
+  document.documentElement.lang = "tr";
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
 
@@ -86,7 +124,13 @@ await test("Turkish guide search preserves casing and reconciles restored input"
   document.documentElement.lang = "fa-IR";
   assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
+  document.documentElement.lang = "fr";
+  assert.deepEqual(await lookup("Exporter?"), ["#browser-fr"]);
+  assert.deepEqual(await lookup("Exporter ?"), ["#browser-fr"]);
   document.documentElement.lang = "ar";
+  assert.deepEqual(await lookup("Export?"), ["#browser-ar"]);
+  assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
+  assert.deepEqual(await lookup("Export!"), []);
   assert.deepEqual(await lookup("کتاب"), []);
   document.documentElement.lang = "tr";
 

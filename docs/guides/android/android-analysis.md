@@ -334,6 +334,8 @@ displayed signatures. It reuses one bounded prototype inventory for the exact
 class/method selection in the current APK session; replacing the session or
 selection invalidates that retained result.
 
+Each method in `inspect_android_class` and `inspect_android_method` reports `access_flags`: the subset of `abstract`, `bridge`, `native`, `static` and `synthetic` declared for that method, so native JNI entry points and compiler-generated methods are identifiable without decompiling each one. An empty list means none of those five flags is declared; visibility and other modifiers are not reported. Retained Evidence from before this field existed omits `access_flags`, which means the flags are unknown rather than empty.
+
 `inspect_android_class` also reports `dex_static_value` for each `static final`
 field whose class definition encodes a value in its DEX static values, so
 compile-time constants are readable even when the class has no `<clinit>`.
@@ -394,10 +396,31 @@ member inventory, was 70,266 bytes. Page members with
 `view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`
 or later through `inspect_analysis_view`:
 
-- `methods`: one row per overload with its `index`; filter by exact `names`,
-  `name_prefixes` or `constructors`.
+- `methods`: one row per overload. The row's `index` is its position in the
+  full methods array. Filter by exact `names`, `name_prefixes` or `constructors`.
 - `fields`: filter by `names`, `name_prefixes` or `static_values`.
 - `inner-classes`, and `mapping-symbols` for the selected mapping.
+
+To inspect an overload, use the row's `name` and `overload_index` together.
+For example, suppose a class lists `<init>`, `setup()`, `seek(int)` and
+`seek(long)` in that order. This view skips the constructor and starts at
+the second matching method.
+
+```json
+{
+  "kind": "android-class",
+  "facet": "methods",
+  "name_prefixes": ["se"],
+  "offset": 1,
+  "limit": 1
+}
+```
+
+The result is `seek(int)` with `index: 2` and `overload_index: 0`. Pass
+`seek --overload-index 0` to `inspect-android-method` for that APK and
+class. Using the view offset of 1 as the overload index would select
+`seek(long)`. To page to that row, keep the filter and use
+`coverage.next_offset`, which is 2 here.
 
 The reply links the complete parent's identity and digest; export it with
 `export_evidence_bundle`. CLI summaries require `--evidence_output` and return
@@ -686,9 +709,23 @@ summary's `normalized_result.parent_evidence_id`:
 ```
 
 The projection reports exact component paths and hashes, runtime-family hints,
-and path-based bridge hypotheses. File and slice occurrences supply component
-endpoints; directory trees and symlinks retain their identities in the source
-inventory without being classified as code files. It does not decode DEX or
+and path-based bridge hypotheses. Each native library includes its
+`abi_directory` from the stored path of a direct APK member named
+`lib/<abi>/<name>.so`. A null value means the member does not establish that
+directory. The field preserves the stored spelling. Inspect the binary to
+establish its machine architecture.
+
+When a projected `path` looks like a direct library but `abi_directory`
+is null, check the occurrence's `source_path` in the complete inventory.
+For example, two APKs can both show `lib/arm64-v8a/libsample.so` in the
+graph. A ZIP entry stored under that exact name reports `arm64-v8a`.
+An entry stored as `./lib/arm64-v8a/libsample.so` retains the leading
+`./` in `source_path` and reports null. The logical path drops the prefix,
+so splitting the graph path would assign the same ABI directory to both.
+
+File and slice occurrences supply component endpoints. Directory trees and
+symlinks retain their identities in
+the source inventory without being classified as code files. It does not decode DEX or
 claim observed runtime calls. DEX/JVM runtime hints summarize the classified
 bytecode component lists. Framework hints match complete native library names,
 such as
