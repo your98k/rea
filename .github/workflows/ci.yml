@@ -818,10 +818,9 @@ jobs:
           npm run test:ci:merge --
           --coverage.reportsDirectory=coverage
           --coverage.reporter=text
-          --coverage.reporter=json-summary
-          --coverage.reporter=lcov
-          --reporter=dot
-          --reporter=junit
+          --coverage.reporter="$PWD/scripts/ci/coverage-files-reporter.mjs"
+          --reporter=minimal --silent=false
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -833,8 +832,8 @@ jobs:
           needs.changes.outputs.tier == 'fast'
         run: >-
           npm exec -- vitest --merge-reports
-          --reporter=dot
-          --reporter=junit
+          --reporter=minimal --silent=false
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -1070,6 +1069,7 @@ jobs:
         with:
           name: verified-release-package
           path: .cache/verified-package/
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
@@ -1251,6 +1251,8 @@ jobs:
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
+        env:
+          REA_CI_WINDOWS_CURATED: "1"
         run: >-
           npx vitest run --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
