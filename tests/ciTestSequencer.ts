@@ -2,23 +2,22 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { BaseSequencer, type TestSpecification } from "vitest/node";
-import { z } from "zod";
-
-const reportSchema = z.object({
-  version: z.literal(1),
-  success: z.literal(true),
-  files: z.array(z.unknown()),
-});
-const fileSchema = z.object({
-  name: z.string(),
-  durationMs: z.number().finite().positive(),
-});
+import { isRecord } from "../src/kernel/isRecord.js";
 
 function testPath(root: string, name: string): string {
+  const posixRoot = sep === "/" && root.startsWith("/");
+  if (
+    posixRoot &&
+    !name.startsWith("/") &&
+    !name.startsWith(".") &&
+    !name.endsWith("/") &&
+    !name.includes("//") &&
+    !name.includes("/.")
+  )
+    return name;
   const absolute = resolve(root, name);
-  if (sep === "/" && root.startsWith("/")) {
+  if (posixRoot) {
     const prefix = root + "/";
-    if (absolute === prefix + name) return name;
     if (absolute.startsWith(prefix)) return absolute.slice(prefix.length);
   }
   return relative(root, absolute).replaceAll(sep, "/");
@@ -35,14 +34,26 @@ export function parseTestDurations(
     if (error instanceof SyntaxError) return undefined;
     throw error;
   }
-  const report = reportSchema.safeParse(value);
-  if (!report.success) return undefined;
+  if (
+    !isRecord(value) ||
+    value.version !== 1 ||
+    value.success !== true ||
+    !Array.isArray(value.files)
+  )
+    return undefined;
 
   const durations = new Map<string, number>();
-  for (const value of report.data.files) {
-    const result = fileSchema.safeParse(value);
-    if (!result.success) continue;
-    const { name, durationMs } = result.data;
+  const files: readonly unknown[] = value.files;
+  for (const file of files) {
+    if (!isRecord(file)) continue;
+    const { name, durationMs } = file;
+    if (
+      typeof name !== "string" ||
+      typeof durationMs !== "number" ||
+      !Number.isFinite(durationMs) ||
+      durationMs <= 0
+    )
+      continue;
     const path = testPath(root, name);
     if (
       path === "" ||
