@@ -731,6 +731,16 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
   }),
+  nettrace: described("nettrace", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
+  }),
+  "windows-minidump": described("windows-minidump", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-minidump", sourceOf(options)),
+  }),
   sqlite: described("sqlite", {
     ...headerOnly,
     createReader: (path, options) =>

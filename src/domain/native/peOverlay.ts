@@ -104,6 +104,8 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "bink2",
   "vulkan-pipeline-cache",
   "evtx",
+  "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
