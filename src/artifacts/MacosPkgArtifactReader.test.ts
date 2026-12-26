@@ -462,6 +462,48 @@ it.each(["0", "07", "07070"] as const)(
   },
 );
 
+it("reports odc truncation extents for a header, member name and member body", () => {
+  const header = inventoryCompressedArchive(Buffer.from("07070", "latin1"));
+  expect(header).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "cpio",
+        offset: 0,
+        extent: { availableBytes: 5, requiredBytes: CPIO_ODC_HEADER_BYTES },
+      },
+    },
+  });
+  const archive = buildCpioOdc([
+    { name: "a", mode: 0o100644, data: Buffer.from("hello") },
+  ]);
+  const cutName = archive.subarray(0, CPIO_ODC_HEADER_BYTES + 1);
+  expect(inventoryCompressedArchive(cutName)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "name",
+        offset: CPIO_ODC_HEADER_BYTES,
+        extent: { availableBytes: 1, requiredBytes: 2 },
+      },
+    },
+  });
+  const cutBody = archive.subarray(0, CPIO_ODC_HEADER_BYTES + 2 + 3);
+  expect(inventoryCompressedArchive(cutBody)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "filesize",
+        offset: CPIO_ODC_HEADER_BYTES + 2,
+        extent: { availableBytes: 3, requiredBytes: 5 },
+      },
+    },
+  });
+});
+
 it("keeps a short non-matching odc prefix unsupported", () => {
   expect(detectPayloadCompression(Buffer.from("0707x", "latin1"))).toBe(
     "unsupported",
@@ -1257,6 +1299,22 @@ it("keeps a size-mismatched member unavailable through shared inspection", async
   ).toMatchObject({ hash_status: "unavailable" });
 });
 
+it("keeps a decoder error separate from a measured XAR expansion refusal", async () => {
+  const inflate = createBoundedXarInflate(16, "hello.txt", 8);
+  const cause = Object.assign(new Error("window too small"), {
+    code: "Z_DATA_ERROR",
+  });
+  const failed = once(inflate, "error");
+  inflate.destroy(cause);
+  const [failure] = await failed;
+  expect(failure).toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "macos-pkg", field: "gzip" },
+    cause,
+  });
+  expect(failure).not.toHaveProperty("readerLimit.parameter");
+});
+
 it("stops a streamed XAR inflate before it emits past its allowance", async () => {
   const compressed = deflateSync(Buffer.alloc(1024 * 1024));
   const inflate = createBoundedXarInflate(16, "PackageInfo", compressed.length);
@@ -1275,7 +1333,9 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       effective_value: 16,
-      lower_bound: expect.any(Number),
+      lower_bound: expect.toSatisfy(
+        (bound: unknown) => typeof bound === "number" && bound > 16,
+      ),
     },
   });
   await expect(done).rejects.not.toHaveProperty("readerLimit.required_value");
