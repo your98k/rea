@@ -1184,6 +1184,8 @@ const readPackageScripts = async () =>
 it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
   const scripts = await readPackageScripts();
   for (const command of [
+    "check:ci:deep:tasks",
+    "check:ci:fast:tasks",
     "lint:comments",
     "test:ci:merge",
     "test:ci:shard:run",
@@ -1248,7 +1250,7 @@ it("runs the existing onboarding and Python producer guards from their selected 
   );
   const install = jobs.python.steps.findIndex((step) => step.run === "npm ci");
   const prepare = jobs.python.steps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const suite = jobs.python.steps.findIndex(
     (step) => step.run === "npm run test:python",

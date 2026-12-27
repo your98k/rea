@@ -76,7 +76,10 @@ header before identifying the codec.
   limitation; OpusTags is read only from the OpusHead stream's serial, as
   opusfile does. Header fields are read only inside their own packet,
   as the page's lacing table delimits it, never from a later packet on the
-  same page. A vendor that is not UTF-8, an OpusHead page without the
+  same page. REA checks the UTF-8 of each OpusTags user comment across page
+  boundaries and reports the first invalid comment by number, starting at 1.
+  Bytes after the declared comments are excluded from that check.
+  A vendor that is not UTF-8, an OpusHead page without the
   beginning-of-stream flag or carrying another packet, and a page that ends
   OpusTags and starts another packet are reported as limitations. Each
   examined page's RFC 3533 CRC32 is verified; a mismatch is named in a
@@ -105,9 +108,10 @@ header before identifying the codec.
   `0x4` or `0x10000`, after which vgmstream reads further header words that
   FFmpeg does not, the tables are not located: their offset is null and
   coverage is unknown. More than 256 audio tracks refuses as malformed, as in
-  both demuxers. A zero frame-rate numerator or denominator, or a largest
-  frame exceeding the declared file size, makes coverage unknown. The reader
-  retains the header values and any frame regions it can locate.
+  both demuxers. Coverage is unknown if the frame count, width, height,
+  frame-rate numerator or denominator is zero, or if the largest frame
+  exceeds the declared file size. The reader retains the header values
+  and any frame regions it can locate.
 - **Vulkan pipeline cache**: VersionOne `headerSize`, `headerVersion`,
   `vendorID`, `deviceID` and `pipelineCacheUUID`. A cache that ends at the
   32-byte header lists only `header.bin`. In that case `opaque_bytes` is 0,

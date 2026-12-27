@@ -798,6 +798,46 @@ it("inventories a package whose package.json is not well-formed JSON", async () 
   expect(report.extension_pack.disagreement).toBe(false);
 });
 
+it("flags the first repeated JSON key once when main points back to the extension root", async () => {
+  const packageJson =
+    '{"name":"📦","main":"./old.js","ma\\u0069n":".","name":"hello"}';
+  const report = await inspect({
+    packageJson,
+    extraMembers: { "extension/index.js": "exports.activate = () => {};" },
+  });
+  expect(report.package_identity?.name).toBe("hello");
+  expect(report.entry_points.main).toEqual({
+    path: "extension/index.js",
+    present: true,
+  });
+  expect(
+    report.limitations.filter((line) => line.includes("repeated JSON key")),
+  ).toEqual([
+    `Member "extension/package.json" has a repeated JSON key at UTF-16 offset ${String(packageJson.indexOf('"ma\\u0069n"'))}. REA uses the last value of each repeated key.`,
+  ]);
+});
+
+it("reports repeated JSON keys inside contributions and keeps the last commands", async () => {
+  const packageJson =
+    '{"contributes":{"commands":[{"command":"old"}],"commands":[{"command":"new"}]}}';
+  const report = await inspect({ packageJson });
+  expect(report.contributes.commands).toEqual([
+    { command: "new", title: null },
+  ]);
+  expect(report.limitations).toContain(
+    `Member "extension/package.json" has a repeated JSON key at UTF-16 offset ${String(packageJson.lastIndexOf('"commands"'))}. REA uses the last value of each repeated key.`,
+  );
+});
+
+it("keeps equal JSON keys in separate command objects independent", async () => {
+  const report = await inspect({
+    packageJson:
+      '{"contributes":{"commands":[{"command":"first"},{"command":"second"}]}}',
+  });
+  expect(report.contributes.commands_total).toBe(2);
+  expect(report.limitations.join("\n")).not.toContain("repeated JSON key");
+});
+
 it("counts selected manifest bytes even when text decoding fails", async () => {
   const bytes = await vsixPackageFixture({
     includeManifest: false,
@@ -1447,6 +1487,13 @@ interface MainCase {
 
 const mainCases: readonly MainCase[] = [
   {
+    name: "the last main in a directory package with a repeated JSON key",
+    manifest: '{"main":"./old.js","main":"./start.js"}',
+    scripts: ["out/old.js", "out/start.js", "out/index.js"],
+    resolved: "out/start.js",
+    limitation: `Member "${DIRECTORY_MANIFEST}" has a repeated JSON key at UTF-16 offset 19. REA uses the last value of each repeated key.`,
+  },
+  {
     name: "a directory through its package.json",
     manifest: mainOf("./start.js"),
     scripts: ["out/start.js", "out/index.js"],
@@ -1652,6 +1699,9 @@ it.each(mainCases)(
 it.each([
   { browser: "web", members: ["web", "web.js"], selected: "web.js" },
   { browser: "web", members: ["web"], selected: null },
+  { browser: "web/", members: ["web.js"], selected: null },
+  { browser: "web/", members: ["web.js", "web/.js"], selected: "web/.js" },
+  { browser: "web.mjs/", members: ["web.mjs"], selected: null },
   { browser: "web.mjs", members: ["web.mjs.js"], selected: null },
   { browser: "web.mjs", members: ["web.mjs"], selected: "web.mjs" },
 ])(
@@ -1669,6 +1719,27 @@ it.each([
     expect(report.entry_points.browser).toEqual({
       path: `extension/out/${selected ?? browser}`,
       present: selected !== null,
+    });
+  },
+);
+
+it.each([
+  { browser: ".", path: "extension", present: false },
+  { browser: "./out/..", path: "extension", present: false },
+  { browser: "./", path: "extension/.js", present: true },
+])(
+  "resolves browser $browser within the extension directory",
+  async ({ browser, path, present }) => {
+    const report = await inspect({
+      packageJson: JSON.stringify({ ...basePackageJsonFields(), browser }),
+      extraMembers: {
+        "extension.js": "/* fixture */",
+        "extension/.js": "/* fixture */",
+      },
+    });
+    expect(report.entry_points.browser).toEqual({
+      path,
+      present,
     });
   },
 );

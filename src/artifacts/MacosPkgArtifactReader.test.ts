@@ -701,6 +701,33 @@ it("reports an Apple bundle's release version separately from its build version"
   ]);
 });
 
+it("keeps exclusive OS version bounds in a product Distribution", async () => {
+  const { reader } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Distribution",
+          bytes: Buffer.from(`<installer-gui-script minSpecVersion="2">
+  <allowed-os-versions><os-version min="11.0" max="12.0"/></allowed-os-versions>
+  <volume-check>
+    <allowed-os-versions>
+      <os-version min="13.0" before="14.2"/>
+      <os-version min="15.0"/>
+    </allowed-os-versions>
+  </volume-check>
+</installer-gui-script>`),
+        },
+      ],
+    }),
+  );
+  const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+  expect(metadata.distribution?.allowed_os_versions).toEqual([
+    { min: "11.0", max: "12.0" },
+    { min: "13.0", max: null, before: "14.2" },
+    { min: "15.0", max: null },
+  ]);
+});
+
 it("inventories a product archive's Distribution, scripts and payload", async () => {
   const { reader, entries, coverage } = await entriesOf(buildProductArchive());
   expect(reader.formatMetadata()).toMatchObject({
@@ -886,16 +913,43 @@ it("keeps a truncated xar header as a typed refusal", async () => {
   );
   expect(entries).toEqual([]);
   expect(reader.formatMetadata()?.refusals).toEqual([
-    expect.objectContaining({ code: "truncated-header" }),
+    expect.objectContaining({
+      code: "truncated-header",
+      path: null,
+      offset: 0,
+      extent: {
+        availableBytes: truncatedPkgHeader().length,
+        requiredBytes: 28,
+      },
+    }),
   ]);
   expect(coverage).toEqual(unknownCoverage());
+});
+
+it("locates a cut extended header before measuring the TOC", async () => {
+  const bytes = buildTocPastEofPackage();
+  bytes.writeUInt16BE(40, 4);
+  const { reader } = await entriesOf(bytes, "extended.pkg");
+  expect(reader.formatMetadata()?.refusals).toMatchObject([
+    {
+      code: "truncated-header",
+      offset: 0,
+      extent: { availableBytes: 33, requiredBytes: 40 },
+    },
+  ]);
 });
 
 it("keeps the header when the TOC length extends past EOF", async () => {
   const { reader } = await entriesOf(buildTocPastEofPackage(), "past-eof.pkg");
   expect(reader.formatMetadata()).toMatchObject({
     xar: { header_size: 28, toc_compressed_length: 1024 },
-    refusals: [expect.objectContaining({ code: "toc-past-eof" })],
+    refusals: [
+      expect.objectContaining({
+        code: "toc-past-eof",
+        offset: 28,
+        extent: { availableBytes: 5, requiredBytes: 1024 },
+      }),
+    ],
   });
 });
 
@@ -909,7 +963,7 @@ it("keeps the header when TOC inflate fails", async () => {
   ]);
 });
 
-it("keeps other members when a heap range is out of bounds", async () => {
+it("keeps a member starting beyond EOF out of the inventory", async () => {
   const { reader, entries, coverage } = await entriesOf(
     buildHeapOutOfBoundsPackage(),
     "heap-oob.pkg",
@@ -917,11 +971,41 @@ it("keeps other members when a heap range is out of bounds", async () => {
   expect(coverage).toEqual(unknownCoverage());
   expect(reader.formatMetadata()?.refusals).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ code: "heap-out-of-bounds" }),
+      expect.objectContaining({
+        code: "heap-out-of-bounds",
+        extent: expect.objectContaining({ availableBytes: 0 }),
+      }),
     ]),
   );
   expect(entries.find((entry) => entry.path === "PackageInfo")).toBeUndefined();
 });
+
+it.each([0, 3])(
+  "measures %i remaining XAR member bytes without losing earlier files",
+  async (availableBytes) => {
+    const full = buildXar({
+      files: [
+        { path: "kept", bytes: Buffer.from("ok") },
+        { path: "cut", bytes: Buffer.from("12345") },
+      ],
+    });
+    const offset = full.length - 5;
+    const { reader, entries, coverage } = await entriesOf(
+      full.subarray(0, offset + availableBytes),
+      "heap-oob.pkg",
+    );
+    expect(coverage).toEqual(unknownCoverage());
+    expect(reader.formatMetadata()?.refusals).toContainEqual(
+      expect.objectContaining({
+        code: "heap-out-of-bounds",
+        path: "cut",
+        offset,
+        extent: { availableBytes, requiredBytes: 5 },
+      }),
+    );
+    expect(entries.map((entry) => entry.path)).toEqual(["kept"]);
+  },
+);
 
 it("keeps PackageInfo when Payload cpio headers are garbage", async () => {
   const { reader, entries, coverage } = await entriesOf(
@@ -3304,7 +3388,7 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
           status: "unknown",
           limitations: [
             "36 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
-            `XAR TOC compressed length ${String(tocCompressedLength)} extends past the 64-byte file`,
+            "XAR header declares 256 bytes but the file holds 64.",
           ],
         },
       ],

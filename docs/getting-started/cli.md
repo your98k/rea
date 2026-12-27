@@ -348,7 +348,8 @@ supports `detail: "summary"` on its first call to retain the complete source
 without returning the body inline; see [native investigation](../guides/native/native-investigation.md).
 
 Configure [Ghidra](installation.md#ghidra), [Hopper](installation.md#hopper), the
-[IDA adapter](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) before analyzing a
+[IDA adapter](../providers/ida-provider.md), [Binary Ninja](../providers/binary-ninja.md),
+or [Kuna](../kuna-provider.md) before analyzing a
 native target. Substitute
 your target, search text, and function name or address in these examples:
 
@@ -528,12 +529,11 @@ invalid existing registration; they do not establish target support. `target`
 entries record a refused kind, format, architecture, or role. An availability-only
 message describes the recorded rejections without claiming that every provider
 is unconfigured or that target support is known.
-For Hopper, Ghidra, IDA, JADX, and Kuna, run
-`rea doctor --provider ID --json` to diagnose the selected engine;
-`--provider desktop_build` checks the desktop application build host instead of
-an analysis engine. Other adapters,
-such as `pwntools-elf`, report their configuration requirements directly and are
-not accepted by `doctor --provider`. See
+For Hopper, Ghidra, IDA, Binary Ninja, JADX, and Kuna, run
+`rea doctor --provider ID --json` to diagnose the selected engine.
+Use `rea doctor --provider desktop_build` to check the desktop application build
+host. Other adapters, such as `pwntools-elf`, report their configuration
+requirements directly and are not accepted by `doctor --provider`. See
 [task readiness](installation.md#check-readiness-for-your-task) and
 [provider selection](../reference/mcp-contracts.md#identity-and-discovery).
 
@@ -764,6 +764,12 @@ validation, reporting record and Unknown-revision counts. `unknowns_added`
 counts revisions, not distinct Unknown IDs. It does not retain records in a
 separate or background MCP server process. To retain records across calls in an
 active MCP session, use the MCP tool `import_evidence_bundle` in that session.
+
+Run `rea evidence-import /absolute/path/to/analysis.json --snapshot` to validate
+an analysis snapshot and count its historical records. To retain that history,
+call `import_evidence_bundle` with the same `path` and `snapshot: true` in an MCP
+session. Both commands validate the whole snapshot. You can recover its history
+without the target file or original provider.
 
 For CLI imports, pass the file written by `--evidence_output`. Redirecting
 the command's JSON to a file saves a different document. For example,
@@ -1274,7 +1280,8 @@ shape; a final variadic argument continues to accept multiple values.
 backing up client settings or starting registration. Its `--agent` and
 `--command`/`-c` options accept spaced and equals forms. Values must be nonempty.
 If another flag follows a spaced option, registration stops and reports the
-missing value.
+missing value. Keep each option next to its value, even when using global
+flags. For example, use `rea mcp add --agent amp --no-timings --json`.
 
 For the registration schema, run `rea mcp add --schema --format json`.
 Registration reports and schemas are complete documents. Use `--format json`,
@@ -1447,6 +1454,14 @@ establish complete coverage. When exporting
 `guidance` matches, check `pagination.has_more` and pass
 `pagination.next_cursor` to `--cursor` with the same query to continue.
 `pagination.total_matches` counts matches across all pages.
+For paged `inspect-evidence-bundle` summary `records`, repeat the same request
+with `offset` set to `pagination.next_offset` until that field is `null`.
+`pagination.matching_records` counts records matching the filters across all pages.
+For `inspect-macho-function-starts`, the `pagination` fields `returned`, `total`
+and `next_offset` refer to the selected table, either `normalized_result.starts`
+or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
+the command requested. With a positive limit, pass the selected table's
+`next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.

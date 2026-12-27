@@ -213,13 +213,45 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/cli/cliContractSchemaParity.test.ts",
   ],
   [
+    "src/application/binaryDiagnostics/ElfDebugLinkService.ts",
+    "tests/acceptance/elfDebugLinkCli.test.ts",
+  ],
+  [
     "tests/support/targetFailure/readers/*.ts",
     "tests/acceptance/targetFailureConformance.test.ts",
+  ],
+  [
+    "src/artifacts/KubernetesAuditLogArtifactReader.ts",
+    "tests/acceptance/kubernetesAuditLogCli.test.ts",
+  ],
+  [
+    "src/domain/firmware/devicetreeParser.ts",
+    "tests/acceptance/devicetreeCli.test.ts",
+  ],
+  [
+    "src/native/debugMap/DelphiMapParser.ts",
+    "tests/acceptance/delphiMapCliMcp.test.ts",
+  ],
+  [
+    "src/application/wasm/WasmInterfaceComparisonService.ts",
+    "tests/acceptance/wasmInterfaceComparison.test.ts",
   ],
   [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
+  [
+    "src/artifacts/ArArtifactReader.ts",
+    "tests/acceptance/arArchiveExtraction.test.ts",
+  ],
+  ...[
+    "tests/acceptance/vsixPackageCli.test.ts",
+    "tests/boundary/mcp/vsixPackageMcp.test.ts",
+  ].map((owner) => ["src/vsix/VsixPackageParser.ts", owner]),
+  ...[
+    "tests/acceptance/tarArchiveCli.test.ts",
+    "tests/boundary/mcp/tarArchiveMcp.test.ts",
+  ].map((owner) => ["src/artifacts/tar/TarArtifactReader.ts", owner]),
   [
     "src/domain/zipPackageFormat.ts",
     "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
@@ -244,6 +276,14 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/providers/desktopZipComments.test.ts",
     "tests/boundary/providers/desktopZipPython.test.ts",
   ].map((owner) => ["src/resources/Zip64TailReader.ts", owner]),
+  [
+    "src/domain/il2cpp/il2cppMetadata.ts",
+    "tests/boundary/cli/artifactInputLimits.test.ts",
+  ],
+  [
+    "src/il2cpp/Il2cppMetadataProvider.ts",
+    "tests/boundary/cli/artifactInputLimits.test.ts",
+  ],
   [
     "src/resources/AsarHeader.ts",
     "tests/boundary/filesystem/zipDetection.test.ts",
