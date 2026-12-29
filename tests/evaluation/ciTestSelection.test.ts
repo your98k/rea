@@ -317,8 +317,14 @@ const verifierWorkflowInventory = () => {
     "tests/boundary/filesystem/ciBuildArchives.test.ts": [
       "nix",
       "real-client-registration",
+      "real-termux",
     ],
     "tests/boundary/filesystem/ciCodeqlScope.test.ts": ["codeql"],
+    "tests/boundary/filesystem/ciFeedback.test.ts": ["mutation"],
+    "tests/boundary/filesystem/mutationWorkflow.test.ts": ["mutation"],
+    "tests/boundary/filesystem/reverseToolsMutationConfig.test.ts": [
+      "mutation",
+    ],
     "tests/boundary/filesystem/ghidraBridgeSources.test.ts": [
       "ghidra-bridge-sources",
     ],
@@ -342,6 +348,7 @@ const verifierWorkflowInventory = () => {
     ],
   };
   const workflows = new Set([
+    "pages",
     "real-android-metadata",
     "real-evm-interface",
     "real-jvm-class-identity",
@@ -352,6 +359,55 @@ const verifierWorkflowInventory = () => {
   ]);
   return { common, checkout, download, dedicated, workflows };
 };
+
+it("runs the shared build archive checks for all three workflow consumers", () => {
+  const { common, dedicated } = verifierWorkflowInventory();
+  const archive = "scripts/ci/archive-build-sources.sh";
+  const consumers = ["nix", "real-client-registration", "real-termux"].map(
+    (name) => `.github/workflows/${name}.yml`,
+  );
+  const expected = [
+    ...common,
+    ...Object.entries(dedicated).flatMap(([test, names]) =>
+      names.includes("nix") ? [test] : [],
+    ),
+  ].sort();
+  const extra = "tests/evaluation/extra.test.ts";
+  const sources = Object.fromEntries(
+    [archive, ...consumers, ...expected, extra, ...testingGuides].map(
+      (path) => [path, ""],
+    ),
+  );
+
+  expect(selectedFiles(plan([archive], sources))).toEqual(expected);
+  const paths = [archive, ...consumers, extra, ...testingGuides];
+  expect(selectedFiles(plan(paths, sources))).toEqual(
+    [...expected, extra].sort(),
+  );
+  const helper = "tests/support/workflowSteps.ts";
+  const reader = "tests/evaluation/reader.test.ts";
+  expect(
+    selectedFiles(
+      plan([...paths, helper], {
+        ...sources,
+        [helper]: "",
+        [reader]: 'import "../support/workflowSteps.js";',
+      }),
+    ),
+  ).toEqual([...expected, extra, reader].sort());
+  for (const path of [archive, ...consumers, ...expected]) {
+    const { [path]: _removed, ...rest } = sources;
+    expect(plan([archive], rest).mode, path).toBe("full");
+  }
+  for (const path of [
+    ".github/workflows/real-browser.yml",
+    "scripts/verify/termux/emulator.sh",
+    "src/domain/example.ts",
+  ])
+    expect(plan([archive, path], { ...sources, [path]: "" }).mode, path).toBe(
+      "full",
+    );
+});
 
 it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
   const { common, checkout, download, dedicated, workflows } =
@@ -493,7 +549,75 @@ it("selects the policy tests for changes to the pull request title workflow", ()
   );
 });
 
+const releaseWorkflowTests = [
+  "tests/boundary/filesystem/ciVerifiedPackage.test.ts",
+  "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
+  "tests/boundary/filesystem/releaseCheckpoint.test.ts",
+  "tests/boundary/filesystem/releaseRecovery.test.ts",
+  "tests/boundary/filesystem/releaseWorkflow.test.ts",
+];
+
+it("keeps release guide readers and checkout helper consumers with the release workflows", () => {
+  const workflow = ".github/workflows/release.yml";
+  const recovery = ".github/workflows/release-recovery.yml";
+  const guide = "docs/development/releasing.md";
+  const helper = "tests/support/workflowGit.ts";
+  const reader = "tests/evaluation/guideReader.test.ts";
+  const checkout = "tests/boundary/filesystem/checkouts.test.ts";
+  const owners = [
+    ...verifierWorkflowInventory().common,
+    ...releaseWorkflowTests,
+  ];
+  const sources: Record<string, string> = {
+    ...Object.fromEntries(
+      [workflow, recovery, guide, helper, ...owners].map((path) => [path, ""]),
+    ),
+    [reader]: 'readFile("docs/development/releasing.md");',
+    [checkout]: 'import "../../support/workflowGit.js";',
+  };
+  const files = [workflow, recovery, guide, helper];
+  expect(selectedFiles(plan(files, sources))).toEqual(
+    [...owners, reader, checkout].toSorted(),
+  );
+  for (const input of [guide, helper]) {
+    const { [input]: _missing, ...remaining } = sources;
+    expect(plan(files, remaining).mode).toBe("full");
+  }
+});
+
 it.each([
+  {
+    kind: "release workflow",
+    inputs: [
+      ".github/workflows/release.yml",
+      ".github/workflows/release-recovery.yml",
+    ],
+    dedicated: releaseWorkflowTests,
+    unrelated: "scripts/ci/release-recovery.mjs",
+  },
+  {
+    kind: "release recovery",
+    inputs: ["scripts/ci/release-recovery.mjs"],
+    dedicated: [
+      ...releaseWorkflowTests,
+      "tests/boundary/filesystem/ciCodeqlScope.test.ts",
+      "tests/process-global/curatedWindowsLane.test.ts",
+    ],
+    unrelated: ".github/workflows/release-recovery.yml",
+  },
+  {
+    kind: "comment checker",
+    inputs: [
+      "scripts/lint/new-comments.mjs",
+      "scripts/lint/fixture-comments.mjs",
+    ],
+    dedicated: [
+      "tests/boundary/filesystem/ciPrEvents.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/boundary/filesystem/newComments.test.ts",
+    ],
+    unrelated: "scripts/ci/release-recovery.mjs",
+  },
   {
     kind: "module owners",
     inputs: ["scripts/ci/test-owners.mjs"],

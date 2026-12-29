@@ -1820,9 +1820,13 @@ to job requirements in `scripts/ci/lanes.mjs`, or any other accompanying
 edit keeps the full portable suite.
 
 When a [test-only PR](../testing-lanes.md#native-platform-baseline-in-ci)
-includes helpers and only affected tests trigger macOS verification, fast CI
-keeps both native test phases and skips the Apple format verifiers. Direct
-Apple inputs still run the format checks.
+includes traceable TypeScript helpers with no dedicated lane, fast CI keeps
+both native test phases if the tests require macOS. It runs every compiler
+test and the affected tests that use the packaged helper. If none of the
+selected files use that helper, it runs the entire packaged phase. These
+PRs skip the Apple format verifiers even when a changed test is listed in
+the Apple lane. Changes to Apple sources, owned fixtures or untraced helpers
+keep the full Apple inventory and format checks when the lane runs.
 
 When tests alone trigger macOS verification for a Ghidra change, fast PRs
 with a selected portable suite run both native test phases and skip the
@@ -1842,6 +1846,21 @@ test helpers, `CHANGELOG.md`, this guide and [Testing lanes](../testing-lanes.md
 Tests that name a changed document still run. A missing input or any other
 kind of edit keeps the full suite.
 
+Fast PRs that edit `release.yml` or `release-recovery.yml` run the shared
+workflow tests and the checks for both workflows, release checkpoints,
+verified packages and MCP publication. Test files, the changelog, the two
+testing guides, [Releasing](releasing.md) and the `workflowGit.ts` test
+helper can accompany these edits. If either workflow or a test owner is
+missing, or a release script or action changes, the full portable suite
+runs. Package checks and release qualification keep their own rules.
+
+Fast PRs that edit `scripts/ci/archive-build-sources.sh` run the shared
+workflow checks and the tests for all three archive consumers. The Nix,
+native client registration and Termux workflows and the files listed above
+can accompany the script. A missing workflow or test owner, an edit to the
+Termux emulator script or any other input keeps the full portable suite.
+Each workflow retains its existing triggers.
+
 For `.github/workflows/ci.yml`, fast PRs can focus portable tests when only
 steps in the static, deep static, docs, Python, reconstruction, reverse tools,
 Apple artifact or native package jobs change. Edits to the Windows native build
@@ -1854,10 +1873,15 @@ It compares the text outside those steps
 and the resolved YAML, so an anchor shared with a test job keeps the full suite
 when its value changes. Missing inputs or parser errors also keep the full suite.
 
+The manual docs build (`pages.yml`) and the mutation sweep
+(`mutation.yml`) can change alongside these steps. Both share checkout
+rules with CI jobs. The planner keeps the workflow checks, tests that
+read the workflow and any affected tests. Mutation edits also select
+the sweep and Stryker configuration tests. Other workflow edits alongside
+`ci.yml` keep the full portable suite.
+
 These edits may include tests, the changelog and the two testing guides.
-CI runs the workflow checks, tests that read the workflow and any affected
-tests. The job selection rules for builds, native checks and providers still
-apply. Changes to the classifier, build, portable test jobs or required gate
+The job selection rules for builds, native checks and providers still apply. Changes to the classifier, build, portable test jobs or required gate
 keep the full portable suite.
 
 On public repositories with Git 2.55 or newer, the Linux Nix and native
