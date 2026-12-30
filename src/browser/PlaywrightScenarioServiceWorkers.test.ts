@@ -1,10 +1,11 @@
 import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../tests/fixtures/fakeCdpBrowser.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { CdpConnection } from "./CdpConnection.js";
 import { PlaywrightScenarioServiceWorkers } from "./PlaywrightScenarioServiceWorkers.js";
 
@@ -36,6 +37,7 @@ it.each([
       commandResult: ({ method }) =>
         method === "Target.getTargets" ? { targetInfos } : undefined,
     });
+    onTestFinished(() => browser.close());
     const policy = new PlaywrightScenarioServiceWorkers(
       {
         frames: () => [],
@@ -81,7 +83,7 @@ it.each([
       ]);
     } finally {
       close?.mockRestore();
-      await policy.close().finally(() => browser.close());
+      await policy.close();
     }
   },
 );
@@ -97,6 +99,7 @@ const startPolicyFixture = async (
           return { identifier: "policy-script" };
         case "Runtime.evaluate":
           return { result: { type: "object", value: null } };
+        case "Runtime.runIfWaitingForDebugger":
         case "Target.setAutoAttach":
         case "Page.removeScriptToEvaluateOnNewDocument":
           return {};
@@ -105,17 +108,91 @@ const startPolicyFixture = async (
       }
     },
   });
+  const frame = {
+    evaluate: vi
+      .fn<(expression: string) => Promise<unknown>>()
+      .mockResolvedValue(null),
+    isDetached: vi.fn(() => false),
+    url: () => browser.allowedOrigin,
+  };
   const policy = new PlaywrightScenarioServiceWorkers(
     {
-      frames: () => [],
+      frames: () => [frame],
       isClosed: () => false,
-      mainFrame: () => ({ evaluate: async () => null }) as never,
+      mainFrame: () => frame,
     },
     browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
     "allowed-page",
   );
-  return { browser, policy };
+  return { browser, policy, frame };
 };
+
+const frameSetup = [
+  "Page.enable",
+  "Page.addScriptToEvaluateOnNewDocument",
+  "Target.setAutoAttach",
+] as const;
+
+it.each(
+  frameSetup.flatMap((phase) =>
+    ["current", "retiring"].map((replacement) => ({ phase, replacement })),
+  ),
+)(
+  "retires frame setup before the $phase reply with replacement session $replacement",
+  async ({ phase, replacement }) => {
+    const attach = (sessionId: string) => ({
+      method: "Target.attachedToTarget",
+      sessionId: "session-1",
+      params: { sessionId, targetInfo: { type: "iframe" } },
+    });
+    const turnover = [
+      {
+        method: "Target.detachedFromTarget",
+        sessionId: "session-1",
+        params: { sessionId: "retiring" },
+      },
+      attach(replacement),
+    ];
+    const { browser, policy } = await startPolicyFixture({
+      eventsBeforeReply: frameSetup,
+      commandEvents: ({ method, sessionId }) => {
+        if (method === "Target.setAutoAttach" && sessionId === "session-1")
+          return [attach("retiring")];
+        if (method === phase && sessionId === "retiring")
+          return turnover.splice(0);
+        return [];
+      },
+    });
+    onTestFinished(() => browser.close());
+    const childCommands = () =>
+      browser.commands.filter(
+        ({ sessionId }) =>
+          sessionId === "retiring" || sessionId === replacement,
+      );
+    try {
+      await policy.initialize();
+      await waitFor(() =>
+        expect(
+          childCommands().filter(({ method }) => method === "Page.enable"),
+        ).toHaveLength(2),
+      );
+      await policy.assertBlocked();
+      await policy.close();
+      const setup = frameSetup.slice(0, frameSetup.indexOf(phase) + 1);
+      expect(
+        childCommands().map(({ sessionId, method }) => [sessionId, method]),
+      ).toEqual([
+        ...setup.map((method) => ["retiring", method]),
+        ...frameSetup.map((method) => [replacement, method]),
+        [replacement, "Runtime.runIfWaitingForDebugger"],
+        [replacement, "Page.removeScriptToEvaluateOnNewDocument"],
+      ]);
+      await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+    } finally {
+      await policy.close();
+    }
+  },
+);
 
 it("reports a malformed target event the policy listener rejected at the next policy check", async () => {
   const { browser, policy } = await startPolicyFixture();
@@ -216,3 +293,29 @@ it("does not report its own policy session detachment during cleanup as a loss",
     await browser.close();
   }
 });
+
+it.each(["live", "detached"] as const)(
+  "checks whether a frame is still %s when its service-worker query fails",
+  async (state) => {
+    const { browser, policy, frame } = await startPolicyFixture();
+    onTestFinished(() => browser.close());
+    try {
+      await policy.initialize();
+      const failure = new Error("frame evaluation failed");
+      frame.evaluate.mockClear().mockImplementationOnce(async () => {
+        frame.isDetached.mockReturnValue(state === "detached");
+        throw failure;
+      });
+      if (state === "live")
+        await expect(policy.assertBlocked()).rejects.toSatisfy(
+          (error: unknown) =>
+            error === failure ||
+            (error instanceof Error && error.cause === failure),
+        );
+      else await expect(policy.assertBlocked()).resolves.toBeUndefined();
+      expect(frame.evaluate).toHaveBeenCalledOnce();
+    } finally {
+      await policy.close();
+    }
+  },
+);
